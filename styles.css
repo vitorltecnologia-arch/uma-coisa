@@ -147,3 +147,26 @@ body[data-busy] .btn.primary, body[data-busy] form button { opacity: .6; pointer
 body[data-busy]::before { content: ""; position: fixed; top: 0; left: 0; height: 3px; width: 40%; background: var(--accent); z-index: 20; animation: busy 1s ease-in-out infinite; }
 @keyframes busy { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { body[data-busy]::before { animation: none; width: 100%; opacity: .5; } }
+
+/* ---- agenda ---- */
+.weeknav { display: flex; align-items: center; gap: 6px; margin: 4px 0 10px; }
+.weeknav b { flex: 1; text-align: center; font-size: 16px; }
+.daychips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.daychip { text-decoration: none; display: flex; flex-direction: column; align-items: center; padding: 8px 0 6px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); min-width: 0; }
+.daychip small { font-size: 11px; color: var(--ink-3); text-transform: uppercase; }
+.daychip b { font-size: 18px; line-height: 1.2; }
+.daychip i { font-style: normal; font-size: 11px; color: var(--accent); font-weight: 600; }
+.daychip.today b { color: var(--accent); }
+.daychip.sel { background: var(--accent); border-color: var(--accent); }
+.daychip.sel small, .daychip.sel b, .daychip.sel i { color: var(--accent-ink); }
+.seg a { flex: 1; text-align: center; text-decoration: none; border-radius: 10px; padding: 9px 8px; font-size: 14px; color: var(--ink-2); }
+.seg a[aria-pressed=true] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-weight: 600; }
+.item.free { opacity: .9; }
+.item.free .what b { color: var(--accent); font-weight: 600; }
+.avail { margin: -4px 0 14px; }
+.avail ul { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 14px; }
+.dayinfo summary { cursor: pointer; color: var(--ink-2); font-size: 14px; padding: 4px 0; }
+.warn { background: var(--warm-soft); border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 6px; }
+.warn b { color: var(--warm); }
+.okbox { background: var(--accent-soft); color: var(--ink); border-radius: 12px; padding: 8px 12px; font-size: 14px; margin-bottom: 6px; }
+.freechips button { font-size: 13px; padding: 6px 10px; }

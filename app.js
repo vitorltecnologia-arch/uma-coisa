@@ -138,6 +138,7 @@ const routes = {
   nova: viewTaskForm,
   editar: viewTaskForm,
   tarefas: viewTasks,
+  agenda: viewAgenda,
   ajustes: viewSettings,
   agora: viewNotification,
   reorganizar: viewReorganize,
@@ -147,7 +148,8 @@ async function render() {
   const [path, qs] = location.hash.replace(/^#\/?/, '').split('?');
   const params = new URLSearchParams(qs || '');
   const tab = path || 'hoje';
-  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+  const tabOf = { tarefas: 'agenda', editar: 'agenda' };
+  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === (tabOf[tab] || tab)));
   clearInterval(render.timer);
   const fn = routes[path] || viewToday;
   try {
@@ -362,9 +364,10 @@ async function viewTaskForm(params) {
       <p class="muted" id="kind-hint" style="margin:8px 2px 16px"></p>
       <label class="field"><span>O que é</span><input type="text" name="title" required value="${v('title')}" placeholder="Pagar conta de energia"></label>
       <div class="grid2">
-        <label class="field"><span>Dia</span><input type="date" name="date" required value="${v('date', todayStr())}"></label>
-        <label class="field"><span>Horário</span><input type="time" name="time" value="${v('time')}"></label>
+        <label class="field"><span>Dia</span><input type="date" name="date" required value="${v('date', params.get('data') || todayStr())}"></label>
+        <label class="field"><span>Horário</span><input type="time" name="time" value="${v('time', params.get('hora') || '')}"></label>
       </div>
+      <div id="avail" class="avail" aria-live="polite"></div>
       <label class="field" data-show="task focus routine"><span>Quanto tempo você reserva (min)</span><input type="number" name="duration_min" min="1" max="600" value="${v('duration_min', st.kind === 'focus' ? 25 : '')}" placeholder="10"></label>
       <label class="field" data-show="task focus"><span>Próximo passo concreto (opcional)</span><input type="text" name="next_step" value="${v('next_step')}" placeholder="Abra o projeto e revise a página inicial"></label>
       <div data-show="appointment">
@@ -431,6 +434,43 @@ async function viewTaskForm(params) {
   }));
   sync();
 
+  // ---- disponibilidade: o que já tem nesse dia, conflito e horários livres ----
+  const availEl = $('#avail');
+  const renderAvail = async () => {
+    const date = form.date.value;
+    if (!date) { availEl.innerHTML = ''; return; }
+    let day;
+    try { day = (await api(`/api/agenda?from=${date}&days=1`)).agenda[0]; } catch { return; }
+    if (form.date.value !== date) return; // o usuário mudou a data enquanto carregava
+    const items = day.items.filter((i) => !t || i.taskId !== t.id);
+    const time = form.time.value;
+    const dur = Number(form.duration_min.value) || (st.kind === 'appointment' ? 60 : 15);
+    const toMin = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+    const clash = time ? items.filter((i) => i.time && i.status !== 'done'
+      && toMin(i.time) < toMin(time) + dur && toMin(time) < toMin(i.time) + (i.duration_min || 15)) : [];
+    const label = (i) => `${i.time || '—'} ${i.emoji || KIND[i.kind]?.emoji || ''} ${esc(i.title)}`;
+    let html = '';
+    if (clash.length) {
+      html += `<div class="warn">⚠️ <b>Esse horário já está ocupado:</b><br>${clash.map(label).join('<br>')}</div>`;
+    } else if (time) {
+      html += `<div class="okbox">✓ Horário livre em ${esc(prettyDay(date).toLowerCase())}.</div>`;
+    }
+    const show = items.slice(0, 6);
+    html += `<details class="dayinfo"${clash.length ? ' open' : ''}><summary>${items.length ? `Nesse dia você já tem ${items.length} ${items.length === 1 ? 'coisa' : 'coisas'}` : 'Nesse dia você não tem nada marcado'}</summary>
+      ${show.length ? `<ul>${show.map((i) => `<li>${label(i)}</li>`).join('')}${items.length > show.length ? `<li class="muted">e mais ${items.length - show.length}… <a href="#/agenda?dia=${date}">ver o dia</a></li>` : ''}</ul>` : ''}
+    </details>`;
+    if (day.free.length) {
+      html += `<div class="muted" style="margin:8px 0 4px">Horários livres:</div><div class="chips freechips">${day.free.slice(0, 8)
+        .map((f) => `<button type="button" data-h="${f.start}">${f.start}–${f.end}</button>`).join('')}</div>`;
+    }
+    availEl.innerHTML = html;
+    availEl.querySelectorAll('[data-h]').forEach((b) => b.addEventListener('click', () => { form.time.value = b.dataset.h; renderAvail(); }));
+  };
+  let availTimer;
+  const scheduleAvail = () => { clearTimeout(availTimer); availTimer = setTimeout(renderAvail, 250); };
+  ['date', 'time', 'duration_min'].forEach((n) => form[n].addEventListener('input', scheduleAvail));
+  renderAvail();
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = form.elements;
@@ -450,7 +490,7 @@ async function viewTaskForm(params) {
       if (t) await api(`/api/tasks/${t.id}`, { method: 'PATCH', body });
       else await api('/api/tasks', { method: 'POST', body });
       toast(body.time ? `✓ Combinado. Eu chamo você ${prettyDay(body.date).toLowerCase()} às ${body.time}.` : '✓ Registrado.');
-      location.hash = '#/';
+      location.hash = `#/agenda?dia=${body.date}`; // mostra na agenda: fica claro que foi marcado
     } catch (err) { toast(err.message); }
   });
   $('#del')?.addEventListener('click', async () => {
@@ -458,6 +498,83 @@ async function viewTaskForm(params) {
     await api(`/api/tasks/${t.id}`, { method: 'DELETE' });
     location.hash = '#/tarefas';
   });
+}
+
+// ------------------------------------------------------------------ Agenda
+const WD_NAME = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const dateObj = (ymd) => new Date(`${ymd}T12:00:00`);
+const mondayOf = (ymd) => { const d = dateObj(ymd); const wd = d.getDay(); return addDaysStr(ymd, wd === 0 ? -6 : 1 - wd); };
+
+async function viewAgenda(params) {
+  const today = todayStr();
+  const sel = /^\d{4}-\d{2}-\d{2}$/.test(params.get('dia') || '') ? params.get('dia') : today;
+  const onlyAppts = params.get('ver') === 'compromissos';
+  const monday = mondayOf(sel);
+  const [{ agenda }, appts] = await Promise.all([api(`/api/agenda?from=${monday}&days=7`), api('/api/appointments')]);
+  const day = agenda.find((d) => d.date === sel) || { items: [], free: [] };
+  const link = (d, extra = {}) => `#/agenda?${new URLSearchParams({ dia: d, ...(onlyAppts ? { ver: 'compromissos' } : {}), ...extra })}`;
+  const d0 = dateObj(monday), d6 = dateObj(addDaysStr(monday, 6));
+  const range = d0.getMonth() === d6.getMonth()
+    ? `${d0.getDate()}–${d6.getDate()} ${MONTHS[d6.getMonth()]}` : `${d0.getDate()} ${MONTHS[d0.getMonth()]} – ${d6.getDate()} ${MONTHS[d6.getMonth()]}`;
+
+  const visible = (items) => (onlyAppts ? items.filter((i) => !i.recurring) : items);
+  const chips = agenda.map((d) => {
+    const n = visible(d.items).length;
+    const dd = dateObj(d.date);
+    return `<a class="daychip${d.date === sel ? ' sel' : ''}${d.date === today ? ' today' : ''}" href="${link(d.date)}">
+      <small>${WD_NAME[dd.getDay()].slice(0, 3)}</small><b>${dd.getDate()}</b><i>${n ? n : '·'}</i></a>`;
+  }).join('');
+
+  // linha do tempo: itens + janelas livres, em ordem
+  const toMin = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+  const rows = [
+    ...visible(day.items).map((i) => ({ at: i.time ? toMin(i.time) : -1, html: `<li class="item ${i.status === 'done' ? 'done' : ''}">
+      <div class="time">${i.time || '—'}</div>
+      <div class="what"><b>${i.emoji || KIND[i.kind]?.emoji || ''} ${esc(i.title)}</b>
+      <small>${i.recurring ? '🔁 rotina' : '📌 compromisso'}${i.duration_min ? ` · ${i.duration_min} min` : ''}${i.rescheduled ? ' · remarcado' : ''}${i.status === 'done' ? ' · ✓ feito' : ''}</small></div>
+      <a class="btn ghost" href="#/editar?id=${i.taskId}" aria-label="Editar">✎</a></li>` })),
+    ...(onlyAppts ? [] : day.free.map((f) => ({ at: toMin(f.start) - 0.5, html: `<li class="item free">
+      <div class="time">${f.start}</div><div class="what"><b>🟢 Livre até ${f.end}</b></div>
+      <a class="btn ghost" href="#/nova?data=${sel}&hora=${f.start}">Marcar</a></li>` }))),
+  ].sort((a, b) => a.at - b.at).map((r) => r.html).join('');
+
+  const sd = dateObj(sel);
+  const strip = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const apptRow = (a) => `<li class="item" data-q="${esc(strip(a.title))}"><div class="time" style="width:auto;min-width:64px">${esc(prettyDay(a.date).replace(/^(\w)/, (m) => m.toUpperCase()).split(',')[0])}<br><small>${a.time || 'sem hora'}</small></div>
+    <div class="what"><b>${a.emoji || KIND[a.kind]?.emoji || ''} ${esc(a.title)}</b><small>${dateObj(a.date).toLocaleDateString('pt-BR')}</small></div>
+    <a class="btn ghost" href="#/editar?id=${a.id}">✎</a></li>`;
+
+  view.innerHTML = `<h1>Agenda</h1>
+    <div class="weeknav">
+      <a class="btn ghost" href="${link(addDaysStr(monday, -7))}" aria-label="Semana anterior">◀</a>
+      <b>${range}</b>
+      <a class="btn ghost" href="${link(addDaysStr(monday, 7))}" aria-label="Próxima semana">▶</a>
+      ${sel !== today ? `<a class="btn ghost" href="${link(today)}">Hoje</a>` : ''}
+    </div>
+    <div class="daychips">${chips}</div>
+    <div class="seg" style="margin:12px 0">
+      <a href="#/agenda?dia=${sel}" role="button" aria-pressed="${!onlyAppts}">Tudo</a>
+      <a href="#/agenda?dia=${sel}&ver=compromissos" role="button" aria-pressed="${onlyAppts}">Só compromissos</a>
+    </div>
+    <h2 style="margin-top:8px">${WD_NAME[sd.getDay()]}, ${sd.getDate()} de ${sd.toLocaleDateString('pt-BR', { month: 'long' })}</h2>
+    <div class="card">${rows ? `<ul class="list">${rows}</ul>` : `<p class="muted" style="margin:0">${onlyAppts ? 'Nenhum compromisso avulso neste dia.' : 'Nada marcado neste dia.'}</p>`}</div>
+    <p style="margin-top:12px"><a class="btn primary block" href="#/nova?data=${sel}">＋ Marcar algo neste dia</a></p>
+
+    <h2>Meus compromissos</h2>
+    <p class="muted" style="margin-top:-4px">Tudo o que você marcou (sem as rotinas), daqui pra frente.</p>
+    <input type="text" id="q" placeholder="🔎 Procurar… ex.: trabalho, médico" autocomplete="off" style="margin-bottom:10px">
+    <div class="card">${appts.length ? `<ul class="list" id="appts">${appts.map(apptRow).join('')}</ul><p class="muted" id="none" hidden style="margin:0">Não achei nada com esse nome. Se não aparece aqui, não está marcado.</p>`
+      : '<p class="muted" style="margin:0">Nenhum compromisso marcado.</p>'}</div>
+    <p style="margin-top:16px"><a class="btn ghost block" href="#/tarefas">Ver todas as tarefas e rotinas</a></p>`;
+
+  $('#q')?.addEventListener('input', (e) => {
+    const q = strip(e.target.value.trim());
+    let n = 0;
+    view.querySelectorAll('#appts [data-q]').forEach((li) => { const ok = !q || li.dataset.q.includes(q); li.hidden = !ok; n += ok; });
+    const none = $('#none'); if (none) none.hidden = n > 0;
+  });
+  view.querySelector('.daychip.sel')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 // ------------------------------------------------------------------ Lista de tarefas
