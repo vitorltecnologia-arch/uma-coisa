@@ -4,7 +4,17 @@
 
 PWA + servidor Node.js com **notificações reais do sistema operacional** via Web Push (VAPID + Service Worker). Nada é simulado na interface: os lembretes chegam com o app fechado e as ações rápidas (CONCLUÍDO, ADIAR 15 MIN, COMEÇAR…) funcionam **sem abrir o app**.
 
-## Rodar
+## Usar no seu computador (grátis)
+
+1. Instale o **Node.js** (versão LTS): https://nodejs.org
+2. Dê **dois cliques** em `iniciar.bat` (Windows) ou `iniciar.command` (Mac).
+   Na primeira vez ele instala o que falta; depois abre o app no navegador.
+3. Clique em **Ativar notificações** e permita.
+
+Deixe a janela preta aberta: é ela que lembra você na hora certa. Com o computador
+desligado ou a janela fechada, os lembretes esperam até você abrir de novo.
+
+## Rodar (desenvolvedores)
 
 ```bash
 npm install
