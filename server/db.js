@@ -1,8 +1,8 @@
-// Persistência em SQLite (node:sqlite, embutido no Node >= 22.13).
-// Trocar por Postgres no futuro é direto: o acesso fica concentrado aqui.
-import { DatabaseSync } from 'node:sqlite';
-import fs from 'node:fs';
-import path from 'node:path';
+// Camada de dados assíncrona com dois "drivers":
+//   - SQLite (node:sqlite) para rodar no computador e nos testes;
+//   - Postgres (Supabase) para rodar na nuvem (ver db-pg.js).
+// As consultas são escritas uma vez, no dialeto do SQLite com `?`;
+// o driver do Postgres traduz o pouco que muda.
 
 export const DEFAULT_SETTINGS = Object.freeze({
   // Intensidade controla o quanto o sistema "puxa" o usuário com lembretes assistivos
@@ -40,9 +40,12 @@ export function mergeSettings(base, patch) {
   return out;
 }
 
-const SCHEMA = `
+// Esquema no dialeto SQLite. O Postgres usa supabase/migrations (mesmas tabelas/colunas).
+export const SQLITE_SCHEMA = `
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -71,20 +74,20 @@ CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'task',      -- task | focus | appointment | routine
-  next_step TEXT,                          -- próximo passo concreto (contexto da notificação)
-  message TEXT,                            -- texto personalizado da notificação (opcional)
+  kind TEXT NOT NULL DEFAULT 'task',
+  next_step TEXT,
+  message TEXT,
   emoji TEXT,
-  date TEXT NOT NULL,                      -- data local da âncora (YYYY-MM-DD)
-  time TEXT,                               -- hora local (HH:MM) ou NULL
+  date TEXT NOT NULL,
+  time TEXT,
   duration_min INTEGER,
-  recurrence TEXT,                         -- JSON (ver recurrence.js) ou NULL
+  recurrence TEXT,
   important INTEGER NOT NULL DEFAULT 0,
-  prealert_min INTEGER,                    -- minutos antes para pré-alerta
-  travel_min INTEGER,                      -- tempo de deslocamento (calcula horário de saída)
+  prealert_min INTEGER,
+  travel_min INTEGER,
   priority INTEGER NOT NULL DEFAULT 0,
   archived INTEGER NOT NULL DEFAULT 0,
-  source TEXT,                             -- app | capture | winddown
+  source TEXT,
   materialized_until TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -96,9 +99,9 @@ CREATE TABLE IF NOT EXISTS occurrences (
   user_id TEXT NOT NULL,
   occ_key TEXT NOT NULL,
   local_date TEXT NOT NULL,
-  at TEXT NOT NULL,                        -- instante UTC (pode ser remarcado)
+  at TEXT NOT NULL,
   untimed INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'pending',  -- pending | in_progress | done | skipped
+  status TEXT NOT NULL DEFAULT 'pending',
   snooze_count INTEGER NOT NULL DEFAULT 0,
   started_at TEXT,
   done_at TEXT,
@@ -107,8 +110,6 @@ CREATE TABLE IF NOT EXISTS occurrences (
 );
 CREATE INDEX IF NOT EXISTS occ_user_date ON occurrences(user_id, local_date);
 
--- Fila de notificações agendadas. O payload é montado só na hora do envio,
--- para refletir o estado atual (ex.: não lembrar do que já foi concluído).
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -117,7 +118,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   session_id INTEGER,
   fire_at TEXT NOT NULL,
   original_fire_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',  -- pending | sent | dropped | cancelled
+  status TEXT NOT NULL DEFAULT 'pending',
   reason TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
   deferrals INTEGER NOT NULL DEFAULT 0,
@@ -128,7 +129,6 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_due ON jobs(status, fire_at);
 
--- Histórico do que foi efetivamente enviado + interação do usuário.
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -156,64 +156,95 @@ CREATE TABLE IF NOT EXISTS focus_sessions (
 );
 `;
 
-export function openDb(file) {
-  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+/** Driver SQLite (Node). */
+export async function openSqlite(file) {
+  const { DatabaseSync } = await import('node:sqlite');
+  if (file !== ':memory:') {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  }
   const db = new DatabaseSync(file);
-  db.exec(SCHEMA);
-  return wrap(db);
-}
-
-function wrap(db) {
+  db.exec(SQLITE_SCHEMA);
   const stmts = new Map();
   const st = (sql) => {
     let s = stmts.get(sql);
     if (!s) { s = db.prepare(sql); stmts.set(sql, s); }
     return s;
   };
+  return createStore({
+    async all(sql, params) { return st(sql).all(...params); },
+    async run(sql, params) {
+      const r = st(sql).run(...params);
+      return { changes: Number(r.changes), lastId: Number(r.lastInsertRowid) };
+    },
+    async begin() { db.exec('BEGIN'); },
+    async commit() { db.exec('COMMIT'); },
+    async rollback() { db.exec('ROLLBACK'); },
+    async close() { db.close(); },
+  });
+}
+
+/** API de alto nível usada pelo motor, independente do banco. */
+export function createStore(driver) {
+  let inTx = false;
   const api = {
-    raw: db,
-    get: (sql, ...p) => st(sql).get(...p),
-    all: (sql, ...p) => st(sql).all(...p),
-    run: (sql, ...p) => st(sql).run(...p),
-    tx(fn) {
-      db.exec('BEGIN');
-      try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+    driver,
+    async get(sql, ...p) { return (await driver.all(sql, p))[0]; },
+    all: (sql, ...p) => driver.all(sql, p),
+    run: (sql, ...p) => driver.run(sql, p),
+    async tx(fn) {
+      if (inTx) return fn(); // transações aninhadas viram parte da externa
+      inTx = true;
+      await driver.begin();
+      try { const r = await fn(); await driver.commit(); return r; }
+      catch (e) { await driver.rollback(); throw e; }
+      finally { inTx = false; }
+    },
+
+    // ---------- chave/valor (chaves VAPID, segredo do app) ----------
+    async kvGet(key) { return (await api.get('SELECT value FROM kv WHERE key = ?', key))?.value ?? null; },
+    async kvSetIfMissing(key, value) {
+      await api.run('INSERT OR IGNORE INTO kv (key, value) VALUES (?, ?)', key, value);
+      return api.kvGet(key);
     },
 
     // ---------- usuários ----------
-    getUser(id) {
-      const u = api.get('SELECT * FROM users WHERE id = ?', id);
+    async getUser(id) {
+      const u = await api.get('SELECT * FROM users WHERE id = ?', id);
       if (!u) return null;
       u.settings = mergeSettings(DEFAULT_SETTINGS, JSON.parse(u.settings || '{}'));
       return u;
     },
-    allUsers() { return api.all('SELECT id FROM users').map((r) => api.getUser(r.id)); },
+    async allUsers() {
+      const rows = await api.all('SELECT id FROM users');
+      return Promise.all(rows.map((r) => api.getUser(r.id)));
+    },
 
     // ---------- tarefas ----------
     parseTask(t) {
       if (!t) return t;
       return { ...t, recurrence: t.recurrence ? JSON.parse(t.recurrence) : null, important: !!t.important, archived: !!t.archived };
     },
-    getTask(id) { return api.parseTask(api.get('SELECT * FROM tasks WHERE id = ?', id)); },
-    activeTasks(userId) {
-      return api.all('SELECT * FROM tasks WHERE user_id = ? AND archived = 0', userId).map(api.parseTask);
+    async getTask(id) { return api.parseTask(await api.get('SELECT * FROM tasks WHERE id = ?', id)); },
+    async activeTasks(userId) {
+      return (await api.all('SELECT * FROM tasks WHERE user_id = ? AND archived = 0', userId)).map(api.parseTask);
     },
-
     getOcc(id) { return api.get('SELECT * FROM occurrences WHERE id = ?', id); },
 
     // ---------- fila ----------
-    enqueue({ userId, type, occurrenceId = null, sessionId = null, fireAt, data = null, dedupeKey = null }) {
+    async enqueue({ userId, type, occurrenceId = null, sessionId = null, fireAt, data = null, dedupeKey = null }) {
       const iso = fireAt instanceof Date ? fireAt.toISOString() : fireAt;
-      const r = api.run(
+      const r = await api.run(
         `INSERT OR IGNORE INTO jobs (user_id, type, occurrence_id, session_id, fire_at, original_fire_at, data, dedupe_key, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         userId, type, occurrenceId, sessionId, iso, iso, data ? JSON.stringify(data) : null, dedupeKey, new Date().toISOString(),
       );
-      return r.changes ? Number(r.lastInsertRowid) : null;
+      return r.changes ? r.lastId : null;
     },
-    cancelJobs(where, ...params) {
+    async cancelJobs(where, ...params) {
       // dedupe_key é liberada para que o mesmo lembrete possa ser reagendado depois.
-      return api.run(`UPDATE jobs SET status = 'cancelled', dedupe_key = NULL WHERE status = 'pending' AND ${where}`, ...params).changes;
+      return (await api.run(`UPDATE jobs SET status = 'cancelled', dedupe_key = NULL WHERE status = 'pending' AND ${where}`, ...params)).changes;
     },
   };
   return api;

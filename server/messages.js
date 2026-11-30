@@ -162,7 +162,7 @@ const build = {
     return {
       title: '🌙 Está chegando seu horário de desacelerar.',
       body: 'Antes de encerrar o dia, existe alguma coisa que você precisa tirar da cabeça?',
-      actions: [{ ...A.capture, url: '/#/capturar?origem=desacelerar' }, A.allGood],
+      actions: [{ ...A.capture, url: './#/capturar?origem=desacelerar' }, A.allGood],
     };
   },
 

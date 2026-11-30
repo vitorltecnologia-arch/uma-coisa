@@ -2,6 +2,8 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+// Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
+const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const KIND = {
   task: { label: 'Lembrete', emoji: '🔔' },
@@ -19,7 +21,7 @@ async function api(path, { method = 'GET', body, auth = true } = {}) {
   const headers = { 'X-Timezone': TZ };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (auth) headers.Authorization = `Bearer ${await ensureAccount()}`;
-  const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const res = await fetch(API + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && auth) { localStorage.removeItem('token'); token = null; }
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
@@ -48,7 +50,7 @@ const push = {
   get permission() { return 'Notification' in window ? Notification.permission : 'unsupported'; },
 
   async registration() {
-    return navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(() => navigator.serviceWorker.ready);
+    return navigator.serviceWorker.register('sw.js', { scope: './' }).then(() => navigator.serviceWorker.ready);
   },
 
   /** Pede permissão (precisa ser chamado a partir de um toque do usuário). */
@@ -515,7 +517,7 @@ async function viewNotification(params) {
     <p style="margin-top:16px"><a class="btn ghost block" href="#/">Ver meu dia</a></p>`;
   view.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
-    const res = await fetch('/api/notification-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t, action: b.dataset.a }) });
+    const res = await fetch(API + '/api/notification-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t, action: b.dataset.a }) });
     const r = await res.json();
     if (!res.ok) { toast(r.error); return; }
     toast(b.dataset.a === 'done' ? (r.next ? `✓ Feito. Próximo: ${r.next.title}` : '✓ Feito.') : '✓ Combinado.');
@@ -643,7 +645,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   // Compartilhado de outro app (Web Share Target) → "Tirar da cabeça".
   const sp = new URLSearchParams(location.search);
   const shared = [sp.get('titulo'), sp.get('compartilhado')].filter(Boolean).join(' ');
-  if (shared) { history.replaceState(null, '', `/#/capturar?texto=${encodeURIComponent(shared)}`); }
+  if (shared) { history.replaceState(null, '', `./#/capturar?texto=${encodeURIComponent(shared)}`); }
   if ('serviceWorker' in navigator) push.registration().catch(() => {});
   updatePill();
   await ensureAccount().catch(() => {});

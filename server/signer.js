@@ -2,6 +2,7 @@
 // execute ações ("CONCLUÍDO", "ADIAR 15 MIN") sem abrir o app e sem guardar
 // credenciais — o token só vale para aquela notificação/ocorrência.
 import crypto from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 export function createSigner(secret) {
   const sign = (s) => crypto.createHmac('sha256', secret).update(s).digest('base64url');
