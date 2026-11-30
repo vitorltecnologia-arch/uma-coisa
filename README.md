@@ -4,6 +4,27 @@
 
 PWA + servidor Node.js com **notificações reais do sistema operacional** via Web Push (VAPID + Service Worker). Nada é simulado na interface: os lembretes chegam com o app fechado e as ações rápidas (CONCLUÍDO, ADIAR 15 MIN, COMEÇAR…) funcionam **sem abrir o app**.
 
+## Abrir o app (na nuvem, grátis)
+
+**https://vitorltecnologia-arch.github.io/uma-coisa/**
+
+Funciona no notebook e no celular, com o computador desligado. Para instalar no celular:
+Android (Chrome) → menu ⋮ → *Instalar app*; iPhone (Safari) → Compartilhar → *Adicionar à Tela de Início*.
+Depois toque em **Ativar notificações**.
+
+Como está montado (tudo no plano grátis):
+
+| Parte | Onde | O que faz |
+|---|---|---|
+| Site (PWA) | GitHub Pages, branch `gh-pages` (cópia da pasta `public/`) | telas, service worker, notificações |
+| API | Supabase Edge Function `api` (`supabase/functions/api`) | mesmas rotas do `server/router.js` |
+| Banco | Supabase Postgres, schema `app` (`supabase/migrations`) | tarefas, aparelhos, fila, chaves VAPID |
+| Agendador | `pg_cron` chama `/api/cron/tick` a cada minuto | envia o que venceu |
+
+Para publicar uma nova versão: `git subtree split --prefix public -b gh-pages && git push -f origin gh-pages` (site) e
+republicar a função `api` apontando para o novo commit (API). O plano grátis do Supabase pode pausar projetos sem uso
+por 7 dias; se isso acontecer, é só reativar no painel.
+
 ## Usar no seu computador (grátis)
 
 1. Instale o **Node.js** (versão LTS): https://nodejs.org

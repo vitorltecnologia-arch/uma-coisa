@@ -21,7 +21,20 @@ async function api(path, { method = 'GET', body, auth = true } = {}) {
   const headers = { 'X-Timezone': TZ };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (auth) headers.Authorization = `Bearer ${await ensureAccount()}`;
-  const res = await fetch(API + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  // Indicador de "carregando" (a nuvem pode levar alguns segundos na primeira chamada).
+  const busy = method !== 'GET';
+  if (busy) document.body.dataset.busy = String((Number(document.body.dataset.busy) || 0) + 1);
+  let res;
+  try {
+    res = await fetch(API + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  } catch {
+    throw new Error('Sem conexão. Tente de novo em instantes.');
+  } finally {
+    if (busy) {
+      const n = (Number(document.body.dataset.busy) || 1) - 1;
+      if (n > 0) document.body.dataset.busy = String(n); else delete document.body.dataset.busy;
+    }
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && auth) { localStorage.removeItem('token'); token = null; }
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
