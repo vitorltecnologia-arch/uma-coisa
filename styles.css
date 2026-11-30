@@ -141,3 +141,9 @@ textarea { resize: vertical; min-height: 110px; }
   padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 10; max-width: calc(100% - 32px); }
 
 @media (max-width: 380px) { .grid2 { grid-template-columns: 1fr; } .tabs a { min-width: 0; font-size: 10px; } }
+
+/* ---- salvando… ---- */
+body[data-busy] .btn.primary, body[data-busy] form button { opacity: .6; pointer-events: none; }
+body[data-busy]::before { content: ""; position: fixed; top: 0; left: 0; height: 3px; width: 40%; background: var(--accent); z-index: 20; animation: busy 1s ease-in-out infinite; }
+@keyframes busy { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { body[data-busy]::before { animation: none; width: 100%; opacity: .5; } }
