@@ -1,8 +1,12 @@
 /* Service Worker — recebe Web Push com o app fechado, mostra notificações
  * reais do sistema e executa ações rápidas (CONCLUÍDO, ADIAR 15 MIN...) sem
  * abrir o aplicativo. */
-const VERSION = 'v1';
-const SHELL = ['/', '/index.html', '/app.js', '/styles.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/badge-96.png'];
+importScripts('config.js'); // define self.UMA_API (endereço da API)
+const API = self.UMA_API || '';
+const VERSION = 'v2';
+const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/badge-96.png'];
+// Caminhos relativos ao lugar onde o app está publicado (ex.: /uma-coisa/ no GitHub Pages).
+const rel = (p) => new URL(p, self.registration.scope).href;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -22,7 +26,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(event.request, copy)); return res; })
-      .catch(() => caches.match(event.request).then((r) => r || caches.match('/index.html'))),
+      .catch(() => caches.match(event.request).then((r) => r || caches.match(rel('index.html')))),
   );
 });
 
@@ -30,7 +34,7 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
   let p;
   try { p = event.data ? event.data.json() : null; } catch { p = null; }
-  if (!p) p = { title: 'Uma Coisa Por Vez', body: event.data ? event.data.text() : '', data: { url: '/' } };
+  if (!p) p = { title: 'Uma Coisa Por Vez', body: event.data ? event.data.text() : '', data: { url: './' } };
 
   const maxActions = (self.Notification && Notification.maxActions) || 0;
   const options = {
@@ -40,8 +44,8 @@ self.addEventListener('push', (event) => {
     silent: !!p.silent,
     requireInteraction: !!p.requireInteraction,
     timestamp: p.timestamp,
-    icon: p.icon || '/icons/icon-192.png',
-    badge: p.badge || '/icons/badge-96.png',
+    icon: rel(p.icon || 'icons/icon-192.png'),
+    badge: rel(p.badge || 'icons/badge-96.png'),
     lang: p.lang || 'pt-BR',
     data: p.data || {},
     // Navegadores mostram no máximo `maxActions` botões (Chrome: 2; iOS/Firefox: 0).
@@ -69,7 +73,7 @@ self.addEventListener('notificationclick', (event) => {
     // Toque no corpo (ou ação que precisa de tela): abre o app.
     if (!action || meta?.open) {
       if (data.token) postAction(data.token, action || 'open').catch(() => {});
-      return openApp(meta?.url || data.url || '/');
+      return openApp(meta?.url || data.url || './');
     }
 
     // Ação simples: resolve sem abrir o app.
@@ -79,7 +83,7 @@ self.addEventListener('notificationclick', (event) => {
       await confirm(action, res);
     } catch (err) {
       // Sem rede ou lembrete expirado: abre a tela "Agora" para o usuário decidir lá.
-      return openApp(data.url || '/');
+      return openApp(data.url || './');
     }
   })());
 });
@@ -92,9 +96,9 @@ self.addEventListener('notificationclose', (event) => {
 // O navegador pode trocar a inscrição de push (expiração/rotação de chaves).
 self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil((async () => {
-    const { vapidPublicKey } = await fetch('/api/push/public-key').then((r) => r.json());
+    const { vapidPublicKey } = await fetch(API + '/api/push/public-key').then((r) => r.json());
     const sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(vapidPublicKey) });
-    await fetch('/api/push/resubscribe', {
+    await fetch(API + '/api/push/resubscribe', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ oldEndpoint: event.oldSubscription?.endpoint, subscription: sub.toJSON() }),
     });
@@ -109,7 +113,7 @@ function pickActions(actions, max) {
 }
 
 async function postAction(token, action) {
-  const res = await fetch('/api/notification-action', {
+  const res = await fetch(API + '/api/notification-action', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, action }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -133,13 +137,13 @@ async function confirm(action, res) {
     title = '☕ Pausa.'; body = 'Respira. Chamo você quando a pausa acabar.';
   }
   if (!title) return;
-  await self.registration.showNotification(title, { body, tag: 'confirmacao', silent: true, icon: '/icons/icon-192.png', badge: '/icons/badge-96.png' });
+  await self.registration.showNotification(title, { body, tag: 'confirmacao', silent: true, icon: rel('icons/icon-192.png'), badge: rel('icons/badge-96.png') });
   await new Promise((r) => setTimeout(r, 4000));
   for (const n of await self.registration.getNotifications({ tag: 'confirmacao' })) n.close();
 }
 
 async function openApp(url) {
-  const target = new URL(url, self.location.origin).href;
+  const target = rel(url);
   const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   for (const w of wins) {
     if (new URL(w.url).origin === self.location.origin) {
