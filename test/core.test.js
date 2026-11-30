@@ -123,3 +123,16 @@ test('política: durante o foco, outras tarefas esperam', () => {
   assert.equal(d.defer.length, 1);
   assert.equal(d.defer[0].until.getTime(), now.getTime() + 10 * 60000);
 });
+
+test('afirmação do dia: muda a cada dia e vem no lembrete de acordar', async () => {
+  const { buildMessage, affirmationFor, AFFIRMATIONS } = await import('../server/messages.js');
+  assert.notEqual(affirmationFor('2026-12-01'), affirmationFor('2026-12-02'));
+  assert.equal(affirmationFor('2026-12-01'), affirmationFor('2026-12-01'));
+  const days = new Set(Array.from({ length: AFFIRMATIONS.length }, (_, i) => affirmationFor(`2026-12-${String(i + 1).padStart(2, '0')}`)));
+  assert.ok(days.size >= 30, 'um mês sem repetir');
+  const task = { title: 'Acordar, levantar e abrir a janela', kind: 'routine', emoji: '☀️', message: '{afirmacao}\nLevante e abra a janela.' };
+  const m = buildMessage('start', { task, occ: { local_date: '2026-12-01', at: '2026-12-01T09:40:00Z' }, settings: { snoozeMinutes: 15 }, tz: 'America/Sao_Paulo' });
+  assert.equal(m.title, '☀️ Bom dia!');
+  assert.ok(m.body.startsWith(affirmationFor('2026-12-01')));
+  assert.ok(m.body.endsWith('Levante e abra a janela.'));
+});

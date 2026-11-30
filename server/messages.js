@@ -66,6 +66,48 @@ function startActions(task, s) {
   return [A.now, A.snooze(s.snoozeMinutes), A.done];
 }
 
+// Afirmações para começar o dia. Uma por dia, na ordem, sem repetir por um mês.
+export const AFFIRMATIONS = [
+  'Hoje seu dia vai ser produtivo. Uma coisa de cada vez.',
+  'Hoje você vai concluir muitas tarefas, e cada uma conta.',
+  'Você é capaz de fazer um ótimo trabalho hoje.',
+  'Deus está com você neste novo dia.',
+  'Hoje você vai fazer o que é importante, no seu ritmo.',
+  'Um passo de cada vez também chega longe.',
+  'Sua família tem orgulho de você.',
+  'Hoje é um bom dia para fazer bem feito, sem pressa.',
+  'Você não precisa lembrar de tudo: eu lembro por você.',
+  'Hoje você vai terminar o dia com a sensação de dever cumprido.',
+  'A calma de hoje vai render mais do que a pressa.',
+  'Você está construindo uma rotina boa. Continue.',
+  'Hoje cada tarefa concluída é uma vitória.',
+  'Seu trabalho faz diferença para muitas pessoas.',
+  'Comece pelo primeiro passo. O resto vem.',
+  'Hoje você vai cuidar bem do que está nas suas mãos.',
+  'Você acordou com força para mais um dia. Aproveite.',
+  'Organização é paz. Hoje vai ser um dia tranquilo.',
+  'Faça o seu melhor hoje, e o melhor já é suficiente.',
+  'Hoje você vai ser gentil com as pessoas e com você mesmo.',
+  'Cada dia na rotina deixa a vida mais leve.',
+  'Hoje a sua atenção vai estar no que importa.',
+  'Você é mais organizado a cada dia.',
+  'Este dia foi feito para coisas boas.',
+  'Você vai chegar ao fim do dia satisfeito com o que fez.',
+  'Respire fundo: hoje vai dar tudo certo.',
+  'Seu esforço de ontem facilita o dia de hoje.',
+  'Hoje você vai fazer uma coisa de cada vez, e bem feita.',
+  'A sua disciplina está mudando a sua vida.',
+  'Bom trabalho começa com um bom começo. Vamos?',
+  'Hoje você tem tudo o que precisa para um dia bom.',
+];
+
+/** Frase do dia (estável para a mesma data local 'YYYY-MM-DD'). */
+export function affirmationFor(ymd) {
+  const d = ymd ? new Date(`${ymd}T12:00:00Z`) : new Date();
+  const dayIndex = Math.floor(d.getTime() / 86400000);
+  return AFFIRMATIONS[((dayIndex % AFFIRMATIONS.length) + AFFIRMATIONS.length) % AFFIRMATIONS.length];
+}
+
 const build = {
   start({ task, occ, settings: s, data }) {
     const prefix = data?.snoozed ? 'Combinado, voltei. ' : '';
@@ -78,6 +120,14 @@ const build = {
     }
     if (task.kind === 'appointment') {
       return { title: `${task.emoji || '📍'} Agora: ${stripDot(task.title)}`, body: task.message || task.next_step || 'Está na hora.', actions: [A.ack] };
+    }
+    // "{afirmacao}" no texto da notificação vira a frase do dia (muda todo dia).
+    if (task.message && task.message.includes('{afirmacao}')) {
+      return {
+        title: `${task.emoji || '☀️'} Bom dia!`,
+        body: prefix + task.message.replace('{afirmacao}', affirmationFor(occ?.local_date)),
+        actions: startActions(task, s),
+      };
     }
     const lines = [];
     if (task.message) lines.push(task.message);
