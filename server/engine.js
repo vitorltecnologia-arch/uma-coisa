@@ -407,7 +407,7 @@ export class Engine {
       const res = await channel.send(device, payload, {
         ttlSeconds: cls === 'critical' ? 15 * 60 : 60 * 60,
         urgency: cls === 'critical' || type === 'start' ? 'high' : 'normal',
-        topic: tag.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
+        topic: tag.replace(/[^A-Za-z0-9]/g, '').slice(0, 32), // só letras e números (a Apple recusa hífen)
       });
       if (res.ok) {
         ok = true;

@@ -13,6 +13,13 @@ export class WebPushChannel {
    * @param opts {ttlSeconds, urgency: 'very-low'|'low'|'normal'|'high', topic}
    */
   async send(device, payload, opts = {}) {
+    const res = await this.#send(device, payload, opts);
+    // Alguns serviços (ex.: Apple) são mais rígidos com o "topic": se recusarem, reenvia sem ele.
+    if (!res.ok && opts.topic && /topic/i.test(res.error || '')) return this.#send(device, payload, { ...opts, topic: null });
+    return res;
+  }
+
+  async #send(device, payload, opts) {
     const subscription = { endpoint: device.endpoint, keys: JSON.parse(device.keys) };
     try {
       const res = await webpush.sendNotification(subscription, JSON.stringify(payload), {
