@@ -129,7 +129,8 @@ function prettyDay(ymd) {
   if (ymd === addDaysStr(t, 1)) return 'Amanhã';
   return new Date(`${ymd}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
 }
-const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; };
+const userName = () => { try { return localStorage.getItem('name') || ''; } catch { return ''; } };
+const greeting = () => { const h = new Date().getHours(); const g = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; return userName() ? `${g}, ${esc(userName())}` : g; };
 
 // ------------------------------------------------------------------ Rotas
 const routes = {
@@ -166,6 +167,7 @@ async function render() {
 // ------------------------------------------------------------------ Hoje
 async function viewToday() {
   const day = await api('/api/day');
+  try { localStorage.setItem('name', day.name || ''); } catch { /* sem armazenamento */ }
   if (day.rest?.active) return viewRest(new URLSearchParams(), day.rest);
   const occs = day.occurrences;
   const next = occs.find((o) => o.id === day.nextId);
@@ -734,6 +736,7 @@ async function viewSettings() {
         ${sw('winddown.enabled', '🌙 Convite para encerrar o dia', 'Depois de encerrar, o modo descanso segura tudo que não é importante até o fim do silêncio.', s.winddown.enabled)}
         ${time('winddown.time', 'Encerrar o dia às', s.winddown.time)}
         ${time('defaultReminderTime', 'Lembrete padrão (quando não digo a hora)', s.defaultReminderTime)}
+        <label class="switch"><span class="txt"><b>Seu nome</b><small>Para eu chamar você: "Bom dia, João".</small></span><input type="text" name="name" value="${esc(s.name || '')}" maxlength="40" style="width:150px;min-width:0" placeholder="Seu nome"></label>
       </div>
 
       <h2>Foco e lembretes</h2>
@@ -771,7 +774,11 @@ async function viewSettings() {
       const [a, b] = el.name.split('.');
       if (b) body[a][b] = v; else body[a] = v;
     }
-    try { await api('/api/settings', { method: 'PUT', body }); toast('✓ Ajustes salvos.'); } catch (err) { toast(err.message); }
+    try {
+      const saved = await api('/api/settings', { method: 'PUT', body });
+      try { localStorage.setItem('name', saved.name || ''); } catch { /* sem armazenamento */ }
+      toast('✓ Ajustes salvos.');
+    } catch (err) { toast(err.message); }
   });
   $('#test')?.addEventListener('click', async () => {
     try { await push.sync(); await api('/api/push/test', { method: 'POST' }); toast('Enviei. Deve aparecer em instantes.'); } catch (err) { toast(err.message); }
@@ -826,7 +833,7 @@ async function viewClosure(params) {
       s.appointmentsTomorrow && `📅 ${plural(s.appointmentsTomorrow, 'compromisso amanhã', 'compromissos amanhã')}`,
       s.ideas && `💡 ${plural(s.ideas, 'ideia salva', 'ideias salvas')}`,
     ].filter(Boolean);
-    screen('revisao', `<h1>🌙 Vamos encerrar seu dia?</h1>
+    screen('revisao', `<h1>🌙 ${userName() ? `${esc(userName())}, vamos` : 'Vamos'} encerrar seu dia?</h1>
       <p class="sub">Antes de descansar, vamos organizar o que ficou aberto.</p>
       <div class="ncard"><div class="label">Hoje</div>
         ${lines.length ? lines.map((l) => `<p>${l}</p>`).join('') : '<p>Hoje foi um dia mais quieto. Tudo bem.</p>'}
@@ -1061,7 +1068,7 @@ async function viewRest(params, rest) {
   view.innerHTML = `<div class="restview fade">
     <div class="clock" id="clock"></div>
     ${msg ? `<p class="okline" style="text-align:center">${esc(msg)}</p>` : ''}
-    <h1>🌙 Tudo está organizado.</h1>
+    <h1>🌙 Tudo está organizado${userName() ? `, ${esc(userName())}` : ''}.</h1>
     <p class="sub">O restante fica para amanhã.</p>
     <details class="remember"><summary>Lembrei de uma coisa</summary>
       <textarea id="rq" rows="3" placeholder="Escreva e eu guardo para amanhã."></textarea>
