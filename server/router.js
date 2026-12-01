@@ -116,7 +116,7 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
     )).map((o) => ({ ...o, time: o.untimed ? null : localTime(new Date(o.at), user.timezone), important: !!o.important, recurrence: o.recurrence ? JSON.parse(o.recurrence) : null }));
     const next = (await engine.todayPending(user, day))[0] || null;
     const session = (await engine.activeSession(user)) || null;
-    return { date: day, today: localDate(now, user.timezone), occurrences: rows, nextId: next?.id ?? null, session, rest: await closure.restStatus(user) };
+    return { date: day, today: localDate(now, user.timezone), occurrences: rows, nextId: next?.id ?? null, session, rest: await closure.restStatus(user), name: user.settings.name || '' };
   });
 
   // ---------- agenda: o que está marcado (inclusive recorrentes) e horários livres ----------
@@ -274,6 +274,7 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
 
 function validateSettings(s) {
   const hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  s.name = String(s.name || '').replace(/[<>]/g, '').trim().slice(0, 40);
   if (!['leve', 'normal', 'intensa'].includes(s.intensity)) throw httpError(400, 'Intensidade inválida.');
   for (const v of [s.quiet.start, s.quiet.end, s.winddown.time, s.morning.time, s.defaultReminderTime]) {
     if (!hm.test(v)) throw httpError(400, `Horário inválido: ${v}`);

@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   snoozeMinutes: 15,
   nudgeAfterMinutes: 20,
   defaultReminderTime: '09:00',
+  name: '', // como o app chama você: "Bom dia, João"
 });
 
 /** Mescla profunda (1 nível de objetos) de configurações parciais. */

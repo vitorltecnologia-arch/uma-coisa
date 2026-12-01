@@ -136,3 +136,11 @@ test('afirmação do dia: muda a cada dia e vem no lembrete de acordar', async (
   assert.ok(m.body.startsWith(affirmationFor('2026-12-01')));
   assert.ok(m.body.endsWith('Levante e abra a janela.'));
 });
+
+test('bom dia com o nome da pessoa', async () => {
+  const { buildMessage } = await import('../server/messages.js');
+  const task = { title: 'Acordar', kind: 'routine', emoji: '☀️', message: '{afirmacao}' };
+  const occ = { local_date: '2026-12-01', at: '2026-12-01T09:40:00Z' };
+  assert.equal(buildMessage('start', { task, occ, settings: { name: 'João', snoozeMinutes: 15 }, tz: 'America/Sao_Paulo' }).title, '☀️ Bom dia, João!');
+  assert.equal(buildMessage('start', { task, occ, settings: { name: '', snoozeMinutes: 15 }, tz: 'America/Sao_Paulo' }).title, '☀️ Bom dia!');
+});

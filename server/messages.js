@@ -124,7 +124,7 @@ const build = {
     // "{afirmacao}" no texto da notificação vira a frase do dia (muda todo dia).
     if (task.message && task.message.includes('{afirmacao}')) {
       return {
-        title: `${task.emoji || '☀️'} Bom dia!`,
+        title: `${task.emoji || '☀️'} Bom dia${s?.name ? `, ${s.name}` : ''}!`,
         body: prefix + task.message.replace('{afirmacao}', affirmationFor(occ?.local_date)),
         actions: startActions(task, s),
       };
