@@ -2,7 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const APP_VERSION = '2026.12.01-2';
+const APP_VERSION = '2026.12.01-3';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -690,7 +690,11 @@ async function viewSettings() {
   const num = (name, label, value, hint) => `<label class="switch"><span class="txt"><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span><input type="number" name="${name}" value="${value}" min="1" max="600" style="width:90px;min-width:0"></label>`;
 
   const permState = push.permission;
-  view.innerHTML = `<h1>Ajustes</h1><p class="muted" style="margin-top:-2px">Versão ${APP_VERSION}</p>
+  view.innerHTML = `<h1>Ajustes</h1>
+    <div class="row" style="align-items:center;justify-content:space-between;margin:-2px 0 6px">
+      <span class="muted">Versão ${APP_VERSION}</span>
+      <button class="btn" id="update-app">🔄 Atualizar o app</button>
+    </div>
     <h2>Notificações neste aparelho</h2>
     <div class="card stack">
       ${permState === 'granted' && !devices.length
@@ -753,6 +757,7 @@ async function viewSettings() {
     <h2>Últimas notificações</h2>
     <div class="card" id="hist"><p class="muted">Carregando…</p></div>`;
 
+  $('#update-app').addEventListener('click', updateApp);
   const form = $('#s');
   let intensity = s.intensity;
   const intHints = {
@@ -1095,6 +1100,17 @@ async function viewRest(params, rest) {
 }
 
 // ------------------------------------------------------------------ Atualização automática
+/** Botão "Atualizar o app": busca a versão nova e recarrega. Não apaga dados nem desliga as notificações. */
+async function updateApp() {
+  toast('Buscando a versão mais nova…', 4000);
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+  } catch { /* segue para recarregar mesmo assim */ }
+  location.replace(`${location.pathname}?v=${Date.now()}#/ajustes`);
+}
+
 // Ao abrir (ou voltar para) o app, procura versão nova; se houver, recarrega uma vez sozinho.
 function setupAutoUpdate() {
   if (!('serviceWorker' in navigator)) return;
