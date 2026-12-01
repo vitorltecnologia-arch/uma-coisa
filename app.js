@@ -2,7 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const APP_VERSION = '2026.12.01-4';
+const APP_VERSION = '2026.12.01-5';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,6 +17,7 @@ const WD_LONG = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
 // ------------------------------------------------------------------ API
 let token = localStorage.getItem('token');
+let accountLost = false;
 
 async function api(path, { method = 'GET', body, auth = true } = {}) {
   const headers = { 'X-Timezone': TZ };
@@ -37,7 +38,11 @@ async function api(path, { method = 'GET', body, auth = true } = {}) {
     }
   }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && auth) { localStorage.removeItem('token'); token = null; }
+  if (res.status === 401 && auth) {
+    // Nunca cria conta nova sozinho: pergunta antes (evita "perder" as tarefas sem querer).
+    accountLost = true;
+    throw new Error('Não encontrei a sua conta neste aparelho.');
+  }
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
   return data;
 }
@@ -160,6 +165,7 @@ async function render() {
   try {
     await fn(params);
   } catch (e) {
+    if (accountLost) return viewAccountLost();
     view.innerHTML = `<div class="card empty"><div class="big">😕</div><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Tentar de novo</button></div>`;
   }
   window.scrollTo(0, 0);
@@ -1122,6 +1128,31 @@ async function viewRest(params, rest) {
     e.preventDefault();
     if (!confirm('Sair do modo descanso? Os lembretes voltam ao normal.')) return;
     await api('/api/rest/end', { method: 'POST' });
+    location.hash = '#/'; render();
+  };
+}
+
+// ------------------------------------------------------------------ Conta não encontrada
+function viewAccountLost() {
+  view.innerHTML = `<h1>Não encontrei a sua conta</h1>
+    <p class="sub">Para não separar as suas tarefas em duas contas, eu não crio uma nova sozinho.</p>
+    <div class="card stack">
+      <label class="field"><span>Cole o código da sua conta (Ajustes → Sua conta, no aparelho antigo)</span>
+        <input type="text" id="lost-code" placeholder="Código da conta" autocomplete="off"></label>
+      <button class="btn primary block" id="lost-login">Entrar na minha conta</button>
+    </div>
+    <p style="margin-top:20px"><button class="btn ghost block" id="lost-new">Começar uma conta nova, vazia</button></p>`;
+  $('#lost-login').onclick = async () => {
+    const code = $('#lost-code').value.trim();
+    const res = await fetch(API + '/api/me', { headers: { Authorization: `Bearer ${code}`, 'X-Timezone': TZ } });
+    if (!res.ok) return toast('Não encontrei essa conta. Confira o código.');
+    localStorage.setItem('token', code); token = code; accountLost = false;
+    await push.sync().catch(() => {});
+    location.hash = '#/'; render();
+  };
+  $('#lost-new').onclick = () => {
+    if (!confirm('Começar uma conta nova e vazia neste aparelho?')) return;
+    localStorage.removeItem('token'); token = null; accountLost = false;
     location.hash = '#/'; render();
   };
 }
