@@ -3,7 +3,7 @@
  * abrir o aplicativo. */
 importScripts('config.js'); // define self.UMA_API (endereço da API)
 const API = self.UMA_API || '';
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/badge-96.png'];
 // Caminhos relativos ao lugar onde o app está publicado (ex.: /uma-coisa/ no GitHub Pages).
 const rel = (p) => new URL(p, self.registration.scope).href;
@@ -24,7 +24,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   event.respondWith(
-    fetch(event.request)
+    // 'no-cache': sempre confere com o servidor (o iPhone guardava a versão antiga por até 10 min).
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(event.request, copy)); return res; })
       .catch(() => caches.match(event.request).then((r) => r || caches.match(rel('index.html')))),
   );
