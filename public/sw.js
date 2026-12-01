@@ -3,7 +3,7 @@
  * abrir o aplicativo. */
 importScripts('config.js'); // define self.UMA_API (endereço da API)
 const API = self.UMA_API || '';
-const VERSION = 'v10';
+const VERSION = 'v11';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/badge-96.png'];
 // Caminhos relativos ao lugar onde o app está publicado (ex.: /uma-coisa/ no GitHub Pages).
 const rel = (p) => new URL(p, self.registration.scope).href;

@@ -2,7 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const APP_VERSION = '2026.12.01-8';
+const APP_VERSION = '2026.12.01-9';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -540,14 +540,15 @@ function freeTimes(free, { step = 30, dur = 30, from = '07:00', to = '22:00', is
 
 /** Horários agrupados em Manhã / Tarde / Noite. */
 function slotGroupsHtml(times, selected, emptyText = 'Dia cheio — dá para marcar sem horário.') {
-  const groups = [['🌅 Manhã', 0, 720], ['☀️ Tarde', 720, 1080], ['🌙 Noite', 1080, 1440]];
-  const html = groups.map(([name, a, b]) => {
+  // Manhã, Tarde e Noite aparecem sempre; período sem nada livre diz isso em vez de sumir.
+  const groups = [['🌅 Manhã', 0, 720, 'de manhã'], ['☀️ Tarde', 720, 1080, 'à tarde'], ['🌙 Noite', 1080, 1440, 'à noite']];
+  const body = groups.map(([name, a, b, when]) => {
     const ts = times.filter((t) => t >= a && t < b);
-    if (!ts.length) return '';
-    return `<div class="slotgroup"><div class="slotlabel">${name}</div><div class="slots">${ts
-      .map((t) => `<button type="button" data-h="${min2hm(t)}" aria-pressed="${min2hm(t) === selected}">${min2hm(t)}</button>`).join('')}</div></div>`;
+    return `<div class="slotgroup"><div class="slotlabel">${name}</div>${ts.length
+      ? `<div class="slots">${ts.map((t) => `<button type="button" data-h="${min2hm(t)}" aria-pressed="${min2hm(t) === selected}">${min2hm(t)}</button>`).join('')}</div>`
+      : `<p class="slotempty">Sem horário livre ${when}.</p>`}</div>`;
   }).join('');
-  return html || `<p class="muted" style="margin:4px 0">${emptyText}</p>`;
+  return (times.length ? '' : `<p class="muted" style="margin:4px 0">${emptyText}</p>`) + body;
 }
 
 /** Fileira da semana: dia da semana em cima, número embaixo, quanto tem livre. */

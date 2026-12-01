@@ -259,3 +259,4 @@ button.daychip { font: inherit; color: inherit; cursor: pointer; }
 .slots button[aria-pressed=true], .chips button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.daychip small { text-transform: none; font-size: 10.5px; letter-spacing: 0; white-space: nowrap; }
 button.daychip { padding-left: 0; padding-right: 0; min-width: 0; overflow: hidden; }
+.slotempty { margin: 0; font-size: 13px; color: var(--ink-3); padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; }
