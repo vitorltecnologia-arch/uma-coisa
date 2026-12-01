@@ -2,7 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const APP_VERSION = '2026.12.01-3';
+const APP_VERSION = '2026.12.01-4';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -754,6 +754,17 @@ async function viewSettings() {
       <button class="btn primary block" style="margin-top:18px">Salvar ajustes</button>
     </form>
 
+    <h2>Sua conta</h2>
+    <div class="card stack">
+      <p style="margin:0">🔑 <b>Código da sua conta.</b> Guarde num lugar seguro (por exemplo, mande para você mesmo no WhatsApp). Se o app for apagado ou você trocar de celular, é com ele que você volta para as suas tarefas.</p>
+      <div class="row"><button class="btn" id="copy-code">Copiar meu código</button><button class="btn ghost" id="show-code">Mostrar</button></div>
+      <code id="code" hidden style="word-break:break-all;font-size:13px"></code>
+      <details><summary class="muted">Já tenho uma conta — entrar com código</summary>
+        <input type="text" id="login-code" placeholder="Cole aqui o código" autocomplete="off" style="margin-top:8px">
+        <button class="btn primary block" id="login" style="margin-top:8px">Entrar nesta conta</button>
+      </details>
+    </div>
+
     <h2>Últimas notificações</h2>
     <div class="card" id="hist"><p class="muted">Carregando…</p></div>`;
 
@@ -790,6 +801,22 @@ async function viewSettings() {
     try { await push.sync(); await api('/api/push/test', { method: 'POST' }); toast('Enviei. Deve aparecer em instantes.'); } catch (err) { toast(err.message); }
   });
   $('#off')?.addEventListener('click', async () => { await push.disable(); toast('Desativado neste aparelho.'); render(); });
+  $('#copy-code').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(token); toast('✓ Código copiado. Guarde num lugar seguro.'); }
+    catch { $('#code').hidden = false; $('#code').textContent = token; toast('Selecione e copie o código.'); }
+  });
+  $('#show-code').addEventListener('click', () => { const c = $('#code'); c.hidden = !c.hidden; c.textContent = token; });
+  $('#login').addEventListener('click', async () => {
+    const code = $('#login-code').value.trim();
+    if (!/^[\w-]+\.[\w-]+$/.test(code)) return toast('Esse código não parece certo. Confira e cole de novo.');
+    const res = await fetch(API + '/api/me', { headers: { Authorization: `Bearer ${code}`, 'X-Timezone': TZ } });
+    if (!res.ok) return toast('Não encontrei essa conta. Confira o código.');
+    if (!confirm('Entrar nessa conta neste aparelho? O que foi criado nesta conta atual fica nela.')) return;
+    localStorage.setItem('token', code); token = code;
+    await push.sync().catch(() => {});
+    toast('✓ Pronto. Você está na sua conta.');
+    location.hash = '#/'; render();
+  });
 
   const hist = await api('/api/history');
   const label = { start: 'tocou', now: 'fazer agora', done: 'concluído', snooze: 'adiou', closed: 'dispensou', open: 'abriu' };
