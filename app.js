@@ -2,7 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const APP_VERSION = '2026.12.01-5';
+const APP_VERSION = '2026.12.01-6';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -146,6 +146,7 @@ const routes = {
   editar: viewTaskForm,
   tarefas: viewTasks,
   agenda: viewAgenda,
+  convite: viewGuest,
   encerrar: viewClosure,
   descanso: viewRest,
   ajustes: viewSettings,
@@ -160,7 +161,7 @@ async function render() {
   const tabOf = { tarefas: 'agenda', editar: 'agenda' };
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === (tabOf[tab] || tab)));
   clearInterval(render.timer);
-  document.body.classList.remove('night');
+  document.body.classList.remove('night', 'guest');
   const fn = routes[path] || viewToday;
   try {
     await fn(params);
@@ -553,7 +554,7 @@ async function viewAgenda(params) {
     ...visible(day.items).map((i) => ({ at: i.time ? toMin(i.time) : -1, html: `<li class="item ${i.status === 'done' ? 'done' : ''}">
       <div class="time">${i.time || '—'}</div>
       <div class="what"><b>${i.emoji || KIND[i.kind]?.emoji || ''} ${esc(i.title)}</b>
-      <small>${i.recurring ? '🔁 rotina' : '📌 compromisso'}${i.duration_min ? ` · ${i.duration_min} min` : ''}${i.rescheduled ? ' · remarcado' : ''}${i.status === 'done' ? ' · ✓ feito' : ''}</small></div>
+      <small>${i.addedBy ? `💌 pedido por ${esc(i.addedBy)} · ` : ''}${i.recurring ? '🔁 rotina' : '📌 compromisso'}${i.duration_min ? ` · ${i.duration_min} min` : ''}${i.rescheduled ? ' · remarcado' : ''}${i.status === 'done' ? ' · ✓ feito' : ''}</small></div>
       <a class="btn ghost" href="#/editar?id=${i.taskId}" aria-label="Editar">✎</a></li>` })),
     ...(onlyAppts ? [] : day.free.map((f) => ({ at: toMin(f.start) - 0.5, html: `<li class="item free">
       <div class="time">${f.start}</div><div class="what"><b>🟢 Livre até ${f.end}</b></div>
@@ -760,6 +761,16 @@ async function viewSettings() {
       <button class="btn primary block" style="margin-top:18px">Salvar ajustes</button>
     </form>
 
+    <h2>💌 Deixar alguém adicionar na sua rotina</h2>
+    <div class="card stack" id="shares">
+      <p style="margin:0">Crie um link para alguém de confiança (por exemplo, sua esposa) colocar coisas na sua rotina — "ir ao mercado", "passar na farmácia". Você é avisado na hora e lembrado no horário. A pessoa <b>não entra na sua conta</b> e só pode apagar o que ela mesma colocou.</p>
+      <div id="share-list"></div>
+      <label class="field" style="margin:0"><span>Nome de quem vai usar</span><input type="text" id="share-name" maxlength="30" placeholder="Ex.: Maria"></label>
+      <label class="switch" style="border:0;padding:0"><span class="txt"><b>Pode ver o que está na minha agenda</b><small>Desligado: a pessoa vê só os horários livres e ocupados, sem os títulos.</small></span><input type="checkbox" id="share-view"></label>
+      <button class="btn primary" id="share-create">Criar link</button>
+      <div id="share-new" hidden></div>
+    </div>
+
     <h2>Sua conta</h2>
     <div class="card stack">
       <p style="margin:0">🔑 <b>Código da sua conta.</b> Guarde num lugar seguro (por exemplo, mande para você mesmo no WhatsApp). Se o app for apagado ou você trocar de celular, é com ele que você volta para as suas tarefas.</p>
@@ -807,6 +818,34 @@ async function viewSettings() {
     try { await push.sync(); await api('/api/push/test', { method: 'POST' }); toast('Enviei. Deve aparecer em instantes.'); } catch (err) { toast(err.message); }
   });
   $('#off')?.addEventListener('click', async () => { await push.disable(); toast('Desativado neste aparelho.'); render(); });
+  const shareUrl = (tok) => `${location.origin}${location.pathname}#/convite?c=${tok}`;
+  const loadShares = async () => {
+    const list = await api('/api/shares').catch(() => []);
+    $('#share-list').innerHTML = list.length ? `<ul class="list">${list.map((l) => `<li class="item"><div class="what"><b>💌 ${esc(l.label)}</b>
+      <small>${l.canView ? 'vê a agenda' : 'vê só horários livres'} · ${l.added} ${l.added === 1 ? 'pedido ativo' : 'pedidos ativos'}</small></div>
+      <button class="btn ghost" data-revoke="${l.id}">Desligar</button></li>`).join('')}</ul>` : '';
+    $('#share-list').querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Desligar este link? Quem tem o link não consegue mais adicionar.')) return;
+      await api(`/api/shares/${b.dataset.revoke}`, { method: 'DELETE' });
+      toast('Link desligado.'); loadShares();
+    }));
+  };
+  loadShares();
+  $('#share-create').addEventListener('click', async () => {
+    const label = $('#share-name').value.trim();
+    if (!label) return toast('Escreva o nome de quem vai usar.');
+    const r = await api('/api/shares', { method: 'POST', body: { label, canView: $('#share-view').checked } });
+    const url = shareUrl(r.token);
+    const msg = `Oi, ${label}! Por este link você pode colocar coisas na minha rotina (mercado, farmácia…) e eu sou lembrado na hora: ${url}`;
+    const box = $('#share-new');
+    box.hidden = false;
+    box.innerHTML = `<p style="margin:0 0 8px">✓ Link criado para <b>${esc(label)}</b>. Mande agora — por segurança ele só aparece esta vez.</p>
+      <div class="row"><a class="btn primary" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a>
+      <button class="btn" id="share-copy">Copiar link</button></div>`;
+    $('#share-copy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('✓ Link copiado.'); } catch { prompt('Copie o link:', url); } };
+    $('#share-name').value = '';
+    loadShares();
+  });
   $('#copy-code').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(token); toast('✓ Código copiado. Guarde num lugar seguro.'); }
     catch { $('#code').hidden = false; $('#code').textContent = token; toast('Selecione e copie o código.'); }
@@ -1132,6 +1171,79 @@ async function viewRest(params, rest) {
   };
 }
 
+// ------------------------------------------------------------------ 💌 Convidado: adicionar na rotina de alguém
+async function viewGuest(params) {
+  document.body.classList.add('guest');
+  const tok = params.get('c') || '';
+  const res = await fetch(`${API}/api/shared/${encodeURIComponent(tok)}`, { headers: { 'X-Timezone': TZ } });
+  const v = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    view.innerHTML = `<div class="card empty"><div class="big">💌</div><p>${esc(v.error || 'Este convite não funciona mais.')}</p></div>`;
+    return;
+  }
+  const owner = esc(v.owner);
+  const day = (ymd) => {
+    if (ymd === v.today) return 'Hoje';
+    if (ymd === addDaysStr(v.today, 1)) return 'Amanhã';
+    const d = new Date(`${ymd}T12:00:00`);
+    return `${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
+  };
+  const st = { date: v.today };
+  view.innerHTML = `<h1>💌 Adicionar na rotina de ${owner}</h1>
+    <p class="sub">Oi, ${esc(v.guest)}! O que ${owner} precisa fazer? Ele é avisado agora e lembrado na hora.</p>
+    <div class="card stack">
+      <label class="field" style="margin:0"><span>O quê</span><input type="text" id="g-title" maxlength="160" placeholder="Ir ao mercado, passar na farmácia…"></label>
+      <div><span class="muted" style="font-size:14px">Dia</span><div class="chips" id="g-days" style="margin-top:6px">${v.days.map((d) => `<button type="button" data-d="${d.date}" aria-pressed="${d.date === st.date}">${day(d.date)}</button>`).join('')}</div></div>
+      <label class="field" style="margin:0"><span>Horário (opcional)</span><input type="time" id="g-time"></label>
+      <div id="g-avail"></div>
+      <button class="btn primary block" id="g-add">Adicionar na rotina de ${owner}</button>
+    </div>
+    <h2>O que você adicionou</h2>
+    <div class="card" id="g-mine"></div>
+    <p class="muted" style="margin-top:18px;text-align:center">Você não entra na conta de ${owner}: só vê ${v.canView ? 'a agenda dele' : 'os horários livres'} e o que você mesma(o) adicionou.</p>`;
+
+  const toMin = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+  const renderAvail = () => {
+    const d = v.days.find((x) => x.date === st.date);
+    const t = $('#g-time').value;
+    const clash = t ? d.items.filter((i) => i.time && toMin(i.time) <= toMin(t) && toMin(t) < toMin(i.time) + (i.duration_min || 15)) : [];
+    const free = d.free.filter((f) => st.date !== v.today || toMin(f.end) > new Date().getHours() * 60 + new Date().getMinutes());
+    $('#g-avail').innerHTML = `${clash.length ? `<div class="warn">⚠️ ${owner} já tem algo nesse horário${v.canView ? `: ${clash.map((c) => esc(c.title)).join(', ')}` : ''}.</div>` : ''}
+      ${free.length ? `<div class="muted" style="font-size:14px;margin-bottom:6px">${owner} está livre:</div><div class="chips freechips">${free.slice(0, 8).map((f) => `<button type="button" data-h="${f.start}">${f.start}–${f.end}</button>`).join('')}</div>` : `<p class="muted">Dia cheio — dá para adicionar sem horário.</p>`}
+      ${v.canView && d.items.length ? `<details class="dayinfo"><summary>Ver a agenda desse dia (${d.items.length})</summary><ul>${d.items.map((i) => `<li>${i.time || '—'} ${esc(i.title)}</li>`).join('')}</ul></details>` : ''}`;
+    $('#g-avail').querySelectorAll('[data-h]').forEach((b) => b.addEventListener('click', () => { $('#g-time').value = b.dataset.h; renderAvail(); }));
+  };
+  const renderMine = (list) => {
+    $('#g-mine').innerHTML = list.length ? `<ul class="list">${list.map((a) => `<li class="item"><div class="time">${a.time || '—'}</div>
+      <div class="what"><b>${esc(a.title)}</b><small>${day(a.date)}</small></div><button class="btn ghost" data-del="${a.id}">Apagar</button></li>`).join('')}</ul>`
+      : '<p class="muted" style="margin:0">Nada ainda.</p>';
+    $('#g-mine').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Apagar este pedido?')) return;
+      await fetch(`${API}/api/shared/${encodeURIComponent(tok)}/tasks/${b.dataset.del}`, { method: 'DELETE' });
+      viewGuest(params);
+    }));
+  };
+  view.querySelectorAll('#g-days [data-d]').forEach((b) => b.addEventListener('click', () => {
+    st.date = b.dataset.d;
+    view.querySelectorAll('#g-days [data-d]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.d === st.date));
+    renderAvail();
+  }));
+  $('#g-time').addEventListener('input', renderAvail);
+  $('#g-add').addEventListener('click', async () => {
+    const title = $('#g-title').value.trim();
+    if (!title) return toast('Escreva o que é.');
+    const r = await fetch(`${API}/api/shared/${encodeURIComponent(tok)}/tasks`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, date: st.date, time: $('#g-time').value || null }),
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(out.error || 'Não deu certo. Tente de novo.');
+    toast(out.message, 3500);
+    viewGuest(params);
+  });
+  renderAvail();
+  renderMine(v.added);
+}
+
 // ------------------------------------------------------------------ Conta não encontrada
 function viewAccountLost() {
   view.innerHTML = `<h1>Não encontrei a sua conta</h1>
@@ -1197,10 +1309,14 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   const sp = new URLSearchParams(location.search);
   const shared = [sp.get('titulo'), sp.get('compartilhado')].filter(Boolean).join(' ');
   if (shared) { history.replaceState(null, '', `./#/capturar?texto=${encodeURIComponent(shared)}`); }
+  const guest = location.hash.startsWith('#/convite');
   if ('serviceWorker' in navigator) push.registration().catch(() => {});
   setupAutoUpdate();
-  updatePill();
-  await ensureAccount().catch(() => {});
-  push.sync().catch(() => {});
+  if (!guest) {
+    // Convidado (link de convite) não ganha conta nem notificações: só adiciona na rotina de quem convidou.
+    updatePill();
+    await ensureAccount().catch(() => {});
+    push.sync().catch(() => {});
+  }
   render();
 })();

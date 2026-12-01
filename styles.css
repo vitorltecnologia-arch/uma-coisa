@@ -240,3 +240,8 @@ body.night { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 .closecard { display: block; text-decoration: none; margin-top: 6px; background: #1d2433; color: #e6e3dc; }
 .closecard b { display: block; font-size: 17px; }
 .closecard small { color: #a9adb8; }
+
+/* ---- convidado (link de convite) ---- */
+body.guest .tabs, body.guest #push-pill { display: none; }
+body.guest { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+body.guest .brand { pointer-events: none; }
