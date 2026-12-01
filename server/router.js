@@ -80,6 +80,10 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
     await db.run(`INSERT INTO devices (user_id, channel, endpoint, keys, user_agent, created_at) VALUES (?, 'webpush', ?, ?, ?, ?)
             ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, keys = excluded.keys, user_agent = excluded.user_agent, failures = 0`,
     user.id, sub.endpoint, JSON.stringify(sub.keys), String(headers['user-agent'] || '').slice(0, 200), new Date().toISOString());
+    // Um aparelho = um registro: inscrições antigas do mesmo aparelho (reinstalação, ícone repetido)
+    // saem, para a notificação não chegar duas vezes.
+    const ua = String(headers['user-agent'] || '').slice(0, 200);
+    if (ua) await db.run('DELETE FROM devices WHERE user_id = ? AND user_agent = ? AND endpoint != ?', user.id, ua, sub.endpoint);
     return { ok: true };
   });
 

@@ -83,3 +83,17 @@ test('conta unida: a chave antiga leva para a conta principal', async () => {
   assert.deepEqual(r.body.map((t) => t.title), ['Tarefa principal']);
   assert.equal((await req('GET', '/api/tasks', `${oid}.errado`)).status, 401, 'chave errada continua barrada');
 });
+
+test('um aparelho, um registro: reinstalar substitui a inscrição antiga', async () => {
+  const { openSqlite: open } = await import('../server/db.js');
+  const db = await open(':memory:');
+  const engine = new Engine({ db, channels: { get: () => null }, signer: createSigner('s'), log: { info() {}, warn() {}, error() {} } });
+  const handle = createRouter({ db, engine, channels: { publicInfo: () => ({}) }, signer: createSigner('s') });
+  const tok = (await handle({ method: 'POST', pathname: '/api/register', query: new URLSearchParams(), headers: {}, body: { timezone: 'America/Sao_Paulo' } })).body.token;
+  const sub = (ep, ua) => handle({ method: 'POST', pathname: '/api/push/subscribe', query: new URLSearchParams(), headers: { authorization: `Bearer ${tok}`, 'user-agent': ua }, body: { subscription: { endpoint: ep, keys: { p256dh: 'a', auth: 'b' } } } });
+  await sub('https://web.push.apple.com/1', 'iPhone');
+  await sub('https://web.push.apple.com/2', 'iPhone');
+  await sub('https://fcm.googleapis.com/3', 'Notebook');
+  const eps = (await db.all('SELECT endpoint FROM devices ORDER BY id')).map((d) => d.endpoint);
+  assert.deepEqual(eps, ['https://web.push.apple.com/2', 'https://fcm.googleapis.com/3']);
+});
