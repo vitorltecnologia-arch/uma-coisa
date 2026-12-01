@@ -27,6 +27,7 @@ export function createAgenda({ db, engine }) {
       title: t.title, emoji: t.emoji, kind: t.kind, important: t.important,
       duration_min: t.duration_min || (t.kind === 'appointment' ? 60 : null),
       recurring: !!t.recurrence, status: o?.status ?? 'pending', rescheduled: !!o?.rescheduled,
+      addedBy: String(t.source || '').startsWith('convite:') ? String(t.message || '').replace(/^Pedido por\s*/i, '') : null,
     });
   };
   for (const t of tasks) {

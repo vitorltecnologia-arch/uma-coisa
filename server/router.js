@@ -10,12 +10,14 @@ import { localDate, addDays, isValidTimeZone, zonedToUtc, localTime } from './ti
 import { describeRule } from './recurrence.js';
 import { createAgenda, freeSlots } from './agenda.js';
 import { createClosure } from './closure.js';
+import { createShare } from './share.js';
 
 export { freeSlots };
 
 export function createRouter({ db, engine, channels, signer, cronSecret = null }) {
   const { buildAgenda } = createAgenda({ db, engine });
   const closure = createClosure({ db, engine });
+  const share = createShare({ db, engine });
   const routes = [];
   const route = (method, pattern, handler, { auth = true } = {}) => {
     const keys = [];
@@ -150,6 +152,14 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
       .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
       .map((t) => ({ id: t.id, title: t.title, kind: t.kind, emoji: t.emoji, date: t.date, time: t.time, duration_min: t.duration_min, important: t.important }));
   });
+
+  // ---------- convites: alguém adiciona coisas na sua rotina (sem entrar na sua conta) ----------
+  route('GET', '/api/shares', ({ user }) => share.list(user));
+  route('POST', '/api/shares', ({ user, body }) => share.create(user, body || {}));
+  route('DELETE', '/api/shares/:id', ({ user, params }) => share.revoke(user, params.id));
+  route('GET', '/api/shared/:token', ({ params, query }) => share.view(params.token, query.get('from')), { auth: false });
+  route('POST', '/api/shared/:token/tasks', ({ params, body }) => share.add(params.token, body || {}), { auth: false });
+  route('DELETE', '/api/shared/:token/tasks/:id', ({ params }) => share.remove(params.token, params.id), { auth: false });
 
   // ---------- 🌙 fechamento cognitivo ("Encerrar o dia") ----------
   route('POST', '/api/closure/start', ({ user, body }) => closure.start(user, { source: body?.source === 'notificacao' ? 'notificacao' : 'dashboard' }));

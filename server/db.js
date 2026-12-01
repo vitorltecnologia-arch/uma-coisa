@@ -146,6 +146,17 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notif_user_sent ON notifications(user_id, sent_at);
 
+-- Links de convite: alguém (ex.: a esposa) adiciona coisas na sua rotina sem entrar na sua conta.
+CREATE TABLE IF NOT EXISTS share_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,          -- nome de quem usa o link
+  can_view INTEGER NOT NULL DEFAULT 0, -- 1 = vê títulos da agenda; 0 = só horários livres
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+
 -- Contas unidas: a chave de uma conta antiga continua levando para a conta principal.
 CREATE TABLE IF NOT EXISTS user_aliases (
   alias_id TEXT PRIMARY KEY,

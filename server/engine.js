@@ -444,9 +444,9 @@ export class Engine {
   }
 
   /** Envia imediatamente (respostas a ações e teste). */
-  async sendNow(user, type, { occurrenceId = null } = {}) {
+  async sendNow(user, type, { occurrenceId = null, data = null } = {}) {
     const now = this.now();
-    const id = await this.db.enqueue({ userId: user.id, type, occurrenceId, fireAt: now });
+    const id = await this.db.enqueue({ userId: user.id, type, occurrenceId, fireAt: now, data });
     const job = await this.db.get('SELECT * FROM jobs WHERE id = ?', id);
     await this.processUser(user, [job], now);
     return await this.db.get('SELECT status, reason FROM jobs WHERE id = ?', id);

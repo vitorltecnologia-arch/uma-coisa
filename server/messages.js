@@ -254,6 +254,16 @@ const build = {
     };
   },
 
+  shared_added({ data, tz, now }) {
+    const today = localDate(now, tz);
+    const when = `${relativeDay(data.date, today)}${data.time ? ` às ${prettyTime(data.time)}` : ''}`;
+    return {
+      title: `📝 ${data.by} adicionou na sua rotina`,
+      body: `${stripDot(data.title)} — ${when}. Eu lembro você na hora.`,
+      actions: [{ action: 'open', title: 'VER', open: true, url: `./#/agenda?dia=${data.date}` }],
+    };
+  },
+
   rescheduled({ task, occ, tz, now }) {
     const day = relativeDay(occ.local_date, localDate(now, tz));
     return {
