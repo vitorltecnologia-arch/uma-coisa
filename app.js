@@ -139,6 +139,8 @@ const routes = {
   editar: viewTaskForm,
   tarefas: viewTasks,
   agenda: viewAgenda,
+  encerrar: viewClosure,
+  descanso: viewRest,
   ajustes: viewSettings,
   agora: viewNotification,
   reorganizar: viewReorganize,
@@ -151,6 +153,7 @@ async function render() {
   const tabOf = { tarefas: 'agenda', editar: 'agenda' };
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('active', a.dataset.tab === (tabOf[tab] || tab)));
   clearInterval(render.timer);
+  document.body.classList.remove('night');
   const fn = routes[path] || viewToday;
   try {
     await fn(params);
@@ -163,6 +166,7 @@ async function render() {
 // ------------------------------------------------------------------ Hoje
 async function viewToday() {
   const day = await api('/api/day');
+  if (day.rest?.active) return viewRest(new URLSearchParams(), day.rest);
   const occs = day.occurrences;
   const next = occs.find((o) => o.id === day.nextId);
   const s = day.session;
@@ -211,6 +215,11 @@ async function viewToday() {
   if (restPending.length) html += `<h2>Depois</h2><div class="card"><ul class="list">${restPending.map(itemHtml).join('')}</ul></div>`;
   if (done.length) html += `<details class="collapsible"><summary>✓ Feitas hoje (${done.length})</summary><div class="card"><ul class="list">${done.map(itemHtml).join('')}</ul></div></details>`;
   html += `<p style="margin-top:24px"><a class="btn ghost block" href="#" id="quick-focus">🧠 Iniciar 25 min de foco livre</a></p>`;
+  const evening = new Date().getHours() >= 17;
+  html += day.rest?.closedToday
+    ? `<p class="muted" style="text-align:center;margin-top:8px">🌙 Dia encerrado. <a href="#/encerrar">Revisar de novo</a></p>`
+    : `<a class="${evening ? 'card closecard' : 'btn ghost block'}" href="#/encerrar" style="${evening ? '' : 'margin-top:4px'}">
+        ${evening ? '<b>🌙 Encerrar meu dia</b><small>Organizar o que ficou aberto e deixar amanhã pronto. Uns 3 minutos.</small>' : '🌙 Encerrar meu dia'}</a>`;
 
   view.innerHTML = html;
 
@@ -362,7 +371,7 @@ async function viewTaskForm(params) {
         ${Object.entries(KIND).map(([k, x]) => `<button type="button" data-k="${k}" aria-pressed="${st.kind === k}"><i>${x.emoji}</i>${x.label}</button>`).join('')}
       </div>
       <p class="muted" id="kind-hint" style="margin:8px 2px 16px"></p>
-      <label class="field"><span>O que é</span><input type="text" name="title" required value="${v('title')}" placeholder="Pagar conta de energia"></label>
+      <label class="field"><span>O que é</span><input type="text" name="title" required value="${v('title', params.get('titulo') || '')}" placeholder="Pagar conta de energia"></label>
       <div class="grid2">
         <label class="field"><span>Dia</span><input type="date" name="date" required value="${v('date', params.get('data') || todayStr())}"></label>
         <label class="field"><span>Horário</span><input type="time" name="time" value="${v('time', params.get('hora') || '')}"></label>
@@ -488,7 +497,10 @@ async function viewTaskForm(params) {
     if (body.prealert_min && st.kind !== 'appointment') body.important = body.important || false;
     try {
       if (t) await api(`/api/tasks/${t.id}`, { method: 'PATCH', body });
-      else await api('/api/tasks', { method: 'POST', body });
+      else {
+        await api('/api/tasks', { method: 'POST', body });
+        if (params.get('ideia')) await api(`/api/ideas/${params.get('ideia')}`, { method: 'PATCH', body: { status: 'done' } }).catch(() => {});
+      }
       toast(body.time ? `✓ Combinado. Eu chamo você ${prettyDay(body.date).toLowerCase()} às ${body.time}.` : '✓ Registrado.');
       location.hash = `#/agenda?dia=${body.date}`; // mostra na agenda: fica claro que foi marcado
     } catch (err) { toast(err.message); }
@@ -585,10 +597,20 @@ async function viewTasks() {
   const row = (t) => `<li class="item"><div class="time">${t.time || '—'}</div>
     <div class="what"><b>${KIND[t.kind].emoji} ${esc(t.title)}</b><small>${t.recurrence ? esc(t.recurrence_label) : esc(prettyDay(t.date))}${t.important ? ' · importante' : ''}</small></div>
     <a class="btn ghost" href="#/editar?id=${t.id}">Editar</a></li>`;
+  const ideas = await api('/api/ideas').catch(() => []);
+  const ideaRow = (i) => `<li class="item"><div class="what"><b>${i.kind === 'worry' ? '🫧' : i.kind === 'idea' ? '💡' : '📝'} ${esc(i.text)}</b>
+    <small>${new Date(i.created_at).toLocaleDateString('pt-BR')}</small></div>
+    <a class="btn ghost" href="#/nova?titulo=${encodeURIComponent(i.text.slice(0, 120))}&ideia=${i.id}">Virar tarefa</a>
+    <button class="btn ghost" data-arch="${i.id}" aria-label="Arquivar">✕</button></li>`;
   view.innerHTML = `<h1>Tarefas</h1><p class="sub">Tudo o que eu estou lembrando por você.</p>
+    ${ideas.length ? `<h2>💡 Ideias e anotações</h2><div class="card"><ul class="list">${ideas.map(ideaRow).join('')}</ul></div>` : ''}
     ${rec.length ? `<h2>Rotinas e recorrentes</h2><div class="card"><ul class="list">${rec.map(row).join('')}</ul></div>` : ''}
     <h2>Avulsas</h2>${one.length ? `<div class="card"><ul class="list">${one.map(row).join('')}</ul></div>` : '<p class="muted">Nenhuma.</p>'}
     <p style="margin-top:20px"><a class="btn primary block" href="#/nova">＋ Nova tarefa</a></p>`;
+  view.querySelectorAll('[data-arch]').forEach((b) => b.addEventListener('click', async () => {
+    await api(`/api/ideas/${b.dataset.arch}`, { method: 'PATCH', body: { status: 'archived' } });
+    render();
+  }));
 }
 
 // ------------------------------------------------------------------ Reorganizar
@@ -701,7 +723,7 @@ async function viewSettings() {
         ${sw('categories.appointments', 'Compromissos', 'Pré-alertas e hora de sair.', s.categories.appointments)}
         ${sw('categories.routine', 'Rotina', 'Hábitos recorrentes.', s.categories.routine)}
         ${sw('categories.breaks', 'Pausas', 'Aviso de hiperfoco e fim de pausa.', s.categories.breaks)}
-        ${sw('categories.winddown', 'Desaceleração', 'Convite para tirar coisas da cabeça à noite.', s.categories.winddown)}
+        ${sw('categories.winddown', 'Encerrar o dia', 'Convite à noite para organizar o que ficou aberto.', s.categories.winddown)}
         ${sw('categories.smart', 'Lembretes inteligentes', 'Resumo da manhã, “próximo passo”, e quando algo não começou.', s.categories.smart)}
       </div>
 
@@ -709,8 +731,8 @@ async function viewSettings() {
       <div class="card">
         ${sw('morning.enabled', 'Resumo da manhã', 'Só quando o dia está cheio: “Você tem 3 coisas importantes hoje”.', s.morning.enabled)}
         ${time('morning.time', 'Horário do resumo', s.morning.time)}
-        ${sw('winddown.enabled', 'Horário de desacelerar', null, s.winddown.enabled)}
-        ${time('winddown.time', 'Desacelerar às', s.winddown.time)}
+        ${sw('winddown.enabled', '🌙 Convite para encerrar o dia', 'Depois de encerrar, o modo descanso segura tudo que não é importante até o fim do silêncio.', s.winddown.enabled)}
+        ${time('winddown.time', 'Encerrar o dia às', s.winddown.time)}
         ${time('defaultReminderTime', 'Lembrete padrão (quando não digo a hora)', s.defaultReminderTime)}
       </div>
 
@@ -761,6 +783,307 @@ async function viewSettings() {
   $('#hist').innerHTML = hist.length ? `<ul class="list">${hist.slice(0, 12).map((h) => `<li class="item"><div class="time">${new Date(h.sent_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
     <div class="what"><b>${esc(h.title)}</b><small>${esc(h.body || '')}${h.interaction ? ` · <i>${esc(label[h.interaction] || h.interaction)}</i>` : ''}</small></div></li>`).join('')}</ul>`
     : '<p class="muted" style="margin:0">Nenhuma ainda.</p>';
+}
+
+// ------------------------------------------------------------------ 🌙 Encerrar o dia (fechamento cognitivo)
+// Uma coisa por tela. Sem listas enormes, sem números de "pendentes", sem culpa.
+const CLOSE_STEPS = ['revisao', 'pendencias', 'despejo', 'amanha', 'checagem', 'fechamento'];
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const WD_SHORT = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const dayLabel = (ymd) => {
+  const t = todayStr();
+  if (ymd === t) return 'hoje';
+  if (ymd === addDaysStr(t, 1)) return 'amanhã';
+  const d = new Date(`${ymd}T12:00:00`);
+  return `${WD_SHORT[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
+};
+
+async function viewClosure(params) {
+  document.body.classList.add('night');
+  const st = {
+    sid: null, pending: [], idx: 0, queue: [],
+  };
+  const begin = await api('/api/closure/start', { method: 'POST', body: { source: params.get('origem') === 'notificacao' ? 'notificacao' : 'dashboard' } });
+  st.sid = begin.session.id;
+  const markStep = (step) => api(`/api/closure/${st.sid}/step`, { method: 'POST', body: { step } }).catch(() => {});
+
+  const screen = (step, html) => {
+    const i = CLOSE_STEPS.indexOf(step);
+    view.innerHTML = `<div class="nightflow fade">
+      <div class="dots" aria-hidden="true">${CLOSE_STEPS.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>
+      ${html}
+      <p class="later"><a href="#/">Continuar depois</a></p></div>`;
+    window.scrollTo(0, 0);
+  };
+  const go = { revisao, pendencias, despejo, amanha, checagem, fechamento };
+
+  // ---- 1. revisão ----
+  function revisao() {
+    const s = begin.summary;
+    const lines = [
+      s.done && `✅ ${plural(s.done, 'tarefa concluída', 'tarefas concluídas')}`,
+      s.rescheduled && `↪️ ${plural(s.rescheduled, 'tarefa reagendada', 'tarefas reagendadas')}`,
+      s.appointmentsTomorrow && `📅 ${plural(s.appointmentsTomorrow, 'compromisso amanhã', 'compromissos amanhã')}`,
+      s.ideas && `💡 ${plural(s.ideas, 'ideia salva', 'ideias salvas')}`,
+    ].filter(Boolean);
+    screen('revisao', `<h1>🌙 Vamos encerrar seu dia?</h1>
+      <p class="sub">Antes de descansar, vamos organizar o que ficou aberto.</p>
+      <div class="ncard"><div class="label">Hoje</div>
+        ${lines.length ? lines.map((l) => `<p>${l}</p>`).join('') : '<p>Hoje foi um dia mais quieto. Tudo bem.</p>'}
+      </div>
+      ${begin.alreadyClosed ? '<p class="muted">Você já tinha encerrado hoje. Dá para revisar de novo, sem problema.</p>' : ''}
+      <button class="btn primary block" id="next">Continuar</button>`);
+    $('#next').onclick = () => (begin.pendingCount ? pendencias() : despejo());
+  }
+
+  // ---- 2. pendências: cada uma ganha um destino ----
+  async function pendencias() {
+    markStep('pendencias');
+    st.pending = await api(`/api/closure/${st.sid}/pending`);
+    st.idx = 0;
+    showPending();
+  }
+  function showPending(note) {
+    const p = st.pending[st.idx];
+    if (!p) {
+      screen('pendencias', `<h1>✓ Cada coisa tem um destino.</h1>
+        <p class="sub">${st.pending.length ? 'Nada ficou solto. O que precisa continuar já sabe quando.' : 'Nada ficou para trás hoje.'}</p>
+        <p class="muted">Rotinas que não deram certo hoje voltam sozinhas no próximo dia — elas não viram pendência.</p>
+        <button class="btn primary block" id="next">Continuar</button>`);
+      $('#next').onclick = despejo;
+      return;
+    }
+    const when = `${dayLabel(p.date)}${p.time ? ` às ${p.time}` : ''}`;
+    screen('pendencias', `<h1>O que ficou para trás?</h1>
+      <p class="sub">${st.idx === 0 ? 'Nem tudo precisa ser resolvido hoje. Vamos decidir o que realmente precisa continuar.' : 'Seu dia mudou. Vamos reorganizar.'}</p>
+      ${note ? `<p class="okline">${esc(note)}</p>` : ''}
+      <div class="ncard">
+        <div class="label">${st.idx + 1} de ${st.pending.length}</div>
+        <p class="ptitle">${esc(p.emoji || '')} ${esc(p.title)}</p>
+        <small class="muted">Estava para ${esc(when)}${p.inProgress ? ' · você chegou a começar' : ''}</small>
+        ${p.postponed ? '<p class="hint">Percebemos que esta já foi adiada algumas vezes. Quer dividir em etapas menores?</p>' : ''}
+      </div>
+      <div id="pp" class="choices">
+        <button class="btn" data-a="done">✓ Concluí</button>
+        <button class="btn" data-a="reschedule">↪️ Reagendar</button>
+        <button class="btn" data-a="split">✂️ Dividir em etapas</button>
+        <button class="btn" data-a="idea">💡 Virar ideia</button>
+        <button class="btn" data-a="cancel">✕ Cancelar</button>
+      </div>`);
+    view.querySelectorAll('#pp [data-a]').forEach((b) => b.addEventListener('click', () => choose(p, b.dataset.a)));
+  }
+  async function resolve(p, body) {
+    const r = await api(`/api/closure/${st.sid}/pending/${p.occurrenceId}`, { method: 'POST', body });
+    st.idx++;
+    showPending(r.message);
+  }
+  function choose(p, action) {
+    const pp = $('#pp');
+    if (action === 'reschedule') {
+      pp.innerHTML = `<p class="q">Quando você quer cuidar disso?</p>
+        <button class="btn" data-w="tomorrow">Amanhã</button>
+        <button class="btn" data-w="week">Esta semana</button>
+        <button class="btn" data-w="pick">Escolher data</button>
+        <div id="pick" hidden class="grid2" style="margin-top:8px">
+          <input type="date" id="pd" value="${addDaysStr(todayStr(), 1)}" min="${todayStr()}"><input type="time" id="pt" value="${p.time || ''}">
+          <button class="btn primary" id="pok" style="grid-column:1/-1">Confirmar</button>
+        </div>`;
+      pp.querySelector('[data-w=tomorrow]').onclick = () => resolve(p, { action, when: 'tomorrow' });
+      pp.querySelector('[data-w=week]').onclick = () => resolve(p, { action, when: 'week' });
+      pp.querySelector('[data-w=pick]').onclick = () => { $('#pick').hidden = false; };
+      $('#pok').onclick = () => resolve(p, { action, when: 'date', date: $('#pd').value, time: $('#pt').value || null });
+      return;
+    }
+    if (action === 'split') {
+      pp.innerHTML = `<p class="q">Quais são as etapas? Uma por dia, a partir de amanhã.</p>
+        <div id="steps">${[1, 2, 3].map((n) => `<input type="text" placeholder="Etapa ${n}" class="stepin">`).join('')}</div>
+        <button class="btn ghost" id="more">＋ etapa</button>
+        <button class="btn primary" id="sok">Dividir</button>`;
+      $('#more').onclick = () => $('#steps').insertAdjacentHTML('beforeend', '<input type="text" placeholder="Outra etapa" class="stepin">');
+      $('#sok').onclick = () => {
+        const steps = [...view.querySelectorAll('.stepin')].map((i) => i.value.trim()).filter(Boolean);
+        if (!steps.length) return toast('Escreva pelo menos uma etapa.');
+        resolve(p, { action, steps });
+      };
+      view.querySelector('.stepin').focus();
+      return;
+    }
+    resolve(p, { action });
+  }
+
+  // ---- 3. despejo mental ----
+  function despejo(again) {
+    markStep('despejo');
+    screen('despejo', `<h1>🧠 ${again ? 'Mais alguma coisa?' : 'Tem alguma coisa na sua cabeça?'}</h1>
+      <p class="sub">${again ? 'Pode escrever do seu jeito.' : 'Antes de dormir, existe alguma coisa que você está tentando lembrar?'}</p>
+      <textarea id="dump" rows="5" placeholder="Preciso mandar orçamento para o João amanhã.&#10;Tenho que comprar papel.&#10;Estou preocupado com o projeto do cliente."></textarea>
+      <button class="btn primary block" id="org" style="margin-top:10px">Organizar</button>
+      <button class="btn ghost block" id="skip">${again ? 'Era só isso' : 'Não tem nada agora'}</button>`);
+    $('#skip').onclick = amanha;
+    $('#org').onclick = async () => {
+      const text = $('#dump').value.trim();
+      if (!text) return amanha();
+      const { items } = await api(`/api/closure/${st.sid}/interpret`, { method: 'POST', body: { text } });
+      st.queue = items;
+      nextThought();
+    };
+    $('#dump').focus();
+  }
+  function nextThought(note) {
+    const it = st.queue.shift();
+    if (!it) return despejo(true);
+    const head = note ? `<p class="okline">${esc(note)}</p>` : '';
+    if (it.type === 'task' || it.type === 'note') return proposeTask(it, head);
+    if (it.type === 'worry') return proposeWorry(it, head);
+    // ideia
+    screen('despejo', `${head}<h1>💡 Uma ideia</h1>
+      <div class="ncard"><p>${esc(it.text)}</p></div>
+      <p class="q">Guardo como ideia, sem data?</p>
+      <div class="choices"><button class="btn primary" id="keep">Guardar ideia</button><button class="btn" id="totask">Virar tarefa</button></div>`);
+    $('#keep').onclick = async () => { const r = await api(`/api/closure/${st.sid}/thought`, { method: 'POST', body: { text: it.text, kind: 'idea' } }); nextThought(r.message); };
+    $('#totask').onclick = () => proposeTask({ type: 'task', title: it.text, date: addDaysStr(todayStr(), 1), time: '09:00', original: it.original, explicitDate: false }, '');
+  }
+  function proposeTask(it, head, editing = false) {
+    const when = `${dayLabel(it.date)}`;
+    screen('despejo', `${head}<h1>Entendi:</h1>
+      ${editing ? `<div class="ncard">
+          <label class="field"><span>Tarefa</span><input type="text" id="et" value="${esc(it.title)}"></label>
+          <div class="grid2"><label class="field"><span>Quando</span><input type="date" id="ed" value="${it.date}"></label>
+          <label class="field"><span>Horário</span><input type="time" id="eh" value="${it.time || ''}"></label></div></div>`
+        : `<div class="ncard">
+          <p><span class="muted">Tarefa:</span> <b>${esc(it.title)}</b></p>
+          <p><span class="muted">Quando:</span> ${esc(when)}${it.explicitDate ? '' : ' <small class="muted">(sugestão)</small>'}</p>
+          <p><span class="muted">Horário sugerido:</span> ${esc(it.time)}</p></div>`}
+      <p class="q">${it.type === 'note' && !editing ? 'Quer transformar em tarefa ou só registrar?' : 'Está correto?'}</p>
+      <div class="choices">
+        <button class="btn primary" id="ok">${editing ? 'Salvar' : 'Confirmar'}</button>
+        ${editing ? '' : '<button class="btn" id="edit">Editar</button>'}
+        <button class="btn ghost" id="note">Só registrar</button>
+      </div>`);
+    $('#ok').onclick = async () => {
+      const body = editing ? { title: $('#et').value, date: $('#ed').value, time: $('#eh').value || null, original: it.original } : { ...it };
+      const r = await api(`/api/closure/${st.sid}/task`, { method: 'POST', body });
+      nextThought(`${r.message} ${r.reassurance}`);
+    };
+    $('#edit')?.addEventListener('click', () => proposeTask(it, head, true));
+    $('#note').onclick = async () => { const r = await api(`/api/closure/${st.sid}/thought`, { method: 'POST', body: { text: it.original || it.title, kind: 'note' } }); nextThought(r.message); };
+  }
+  function proposeWorry(it, head) {
+    screen('despejo', `${head}<h1>Entendi.</h1>
+      <div class="ncard"><p class="quote">“${esc(it.original)}”</p></div>
+      <p class="q">Você quer transformar isso em um plano para não precisar continuar pensando nisso agora?</p>
+      <div class="choices"><button class="btn primary" id="plan">Criar plano</button><button class="btn" id="reg">Apenas registrar</button></div>`);
+    $('#reg').onclick = async () => { const r = await api(`/api/closure/${st.sid}/thought`, { method: 'POST', body: { text: it.original, kind: 'worry' } }); nextThought(r.message); };
+    $('#plan').onclick = () => editPlan(it);
+  }
+  function editPlan(it) {
+    const row = (p, i) => `<div class="prow" data-i="${i}">
+      <div class="pday">${esc(dayLabel(p.date))}</div>
+      <input type="text" class="pt" value="${esc(p.title)}" aria-label="Etapa">
+      <div class="pmeta"><input type="date" class="pd" value="${p.date}"><input type="time" class="ph" value="${p.time || ''}"><div class="pmin"><input type="number" class="pm" value="${p.duration_min}" min="5" max="240" aria-label="Minutos"><span class="muted">minutos</span>
+      <button class="btn ghost prm" aria-label="Remover etapa">✕ remover</button></div></div></div>`;
+    screen('despejo', `<h1>Plano</h1>
+      <p class="sub">${it.deadline ? `Até ${esc(dayLabel(it.deadline))}, em etapas pequenas.` : 'Em etapas pequenas, nos próximos dias.'} Pode mudar o que quiser.</p>
+      <div class="ncard" id="plan">${it.plan.map(row).join('')}</div>
+      <button class="btn ghost" id="addp">＋ etapa</button>
+      <button class="btn primary block" id="okp" style="margin-top:8px">Confirmar plano</button>`);
+    const read = () => [...view.querySelectorAll('.prow')].map((r) => ({
+      title: r.querySelector('.pt').value, date: r.querySelector('.pd').value, time: r.querySelector('.ph').value || null, duration_min: Number(r.querySelector('.pm').value) || 30,
+    }));
+    view.querySelectorAll('.prm').forEach((b) => b.addEventListener('click', () => { it.plan = read().filter((_, i) => i !== Number(b.closest('.prow').dataset.i)); editPlan(it); }));
+    $('#addp').onclick = () => { const cur = read(); const last = cur.at(-1); it.plan = [...cur, { title: '', date: last ? addDaysStr(last.date, 1) : addDaysStr(todayStr(), 1), time: last?.time || '09:00', duration_min: 20 }]; editPlan(it); };
+    $('#okp').onclick = async () => {
+      const r = await api(`/api/closure/${st.sid}/plan`, { method: 'POST', body: { objective: it.objective, original: it.original, steps: read() } });
+      nextThought(`${r.message} ${r.reassurance}`);
+    };
+  }
+
+  // ---- 4. amanhã: só o essencial ----
+  async function amanha() {
+    markStep('amanha');
+    const t = await api(`/api/closure/${st.sid}/tomorrow`);
+    const li = (x) => `<li><b>${x.time || '—'}</b> ${esc(x.emoji || '')} ${esc(x.title)}</li>`;
+    screen('amanha', `<h1>☀️ Amanhã</h1>
+      <div class="ncard">
+        ${t.firstItem ? `<p class="muted">Seu dia começa às <b>${t.firstItem.time}</b> — ${esc(t.firstItem.title)}</p>` : ''}
+        <div class="label">Compromissos</div>
+        ${t.appointments.length ? `<ul class="nlist">${t.appointments.map(li).join('')}</ul>` : '<p class="muted">Nenhum compromisso marcado.</p>'}
+        ${t.priority.length ? `<div class="label">Prioridade</div><ul class="nlist">${t.priority.map(li).join('')}</ul>` : ''}
+        ${t.routineCount ? `<div class="label">Rotina</div><p class="muted">🔁 ${plural(t.routineCount, 'lembrete de sempre', 'lembretes de sempre')} — eu chamo na hora.</p>` : ''}
+      </div>
+      <p class="sub" style="text-align:center">Você sabe o que acontece amanhã.</p>
+      <button class="btn primary block" id="next">Continuar</button>`);
+    $('#next').onclick = checagem;
+  }
+
+  // ---- 5. checagem final ----
+  function checagem() {
+    markStep('checagem');
+    screen('checagem', `<h1>Mais uma coisa…</h1>
+      <p class="sub">Existe alguma coisa importante que ainda não registramos?</p>
+      <div class="choices col">
+        <button class="btn" id="yes">Sim, quero registrar</button>
+        <button class="btn primary" id="no">Não, está tudo certo</button>
+      </div>`);
+    $('#yes').onclick = () => despejo(true);
+    $('#no').onclick = fechamento;
+  }
+
+  // ---- 6. fechamento ----
+  function fechamento() {
+    screen('fechamento', `<div class="closing">
+      <div class="moon">🌙</div>
+      <h1>Dia encerrado</h1>
+      <p class="sub">Você não precisa resolver tudo hoje.</p>
+      <ul class="checks">
+        <li>✓ O que foi concluído está registrado.</li>
+        <li>✓ O que ficou pendente foi organizado.</li>
+        <li>✓ O que você não queria esquecer está salvo.</li>
+        <li>✓ Amanhã já tem um ponto de partida.</li>
+      </ul>
+      <p class="rest-msg">Agora você pode descansar.</p>
+      <button class="btn primary block" id="end">Encerrar meu dia</button></div>`);
+    $('#end').onclick = async () => {
+      const r = await api(`/api/closure/${st.sid}/finish`, { method: 'POST' });
+      location.hash = `#/descanso?msg=${encodeURIComponent(r.message)}`;
+    };
+  }
+
+  go.revisao();
+}
+
+// ------------------------------------------------------------------ 🌙 Modo descanso
+async function viewRest(params, rest) {
+  document.body.classList.add('night');
+  rest ||= await api('/api/rest');
+  if (!rest.active) { location.hash = '#/'; return; }
+  const msg = params.get('msg');
+  view.innerHTML = `<div class="restview fade">
+    <div class="clock" id="clock"></div>
+    ${msg ? `<p class="okline" style="text-align:center">${esc(msg)}</p>` : ''}
+    <h1>🌙 Tudo está organizado.</h1>
+    <p class="sub">O restante fica para amanhã.</p>
+    <details class="remember"><summary>Lembrei de uma coisa</summary>
+      <textarea id="rq" rows="3" placeholder="Escreva e eu guardo para amanhã."></textarea>
+      <button class="btn block" id="rqok" style="margin-top:8px">Guardar</button>
+      <p class="muted" id="rqmsg" hidden></p>
+    </details>
+    <p class="foot muted">Só o que for importante chama você até as ${esc(rest.endsAt || '')}.<br>
+      <a href="#" id="wake">Preciso usar o app agora</a></p></div>`;
+  const tick = () => { const el = $('#clock'); if (el) el.textContent = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
+  tick(); render.timer = setInterval(tick, 30000);
+  $('#rqok').onclick = async () => {
+    const text = $('#rq').value.trim(); if (!text) return;
+    const r = await api('/api/capture', { method: 'POST', body: { text, source: 'winddown' } });
+    $('#rq').value = '';
+    const m = $('#rqmsg'); m.hidden = false; m.textContent = `✓ Deixei isso registrado. ${r.confirmation.body}`;
+  };
+  $('#wake').onclick = async (e) => {
+    e.preventDefault();
+    if (!confirm('Sair do modo descanso? Os lembretes voltam ao normal.')) return;
+    await api('/api/rest/end', { method: 'POST' });
+    location.hash = '#/'; render();
+  };
 }
 
 // ------------------------------------------------------------------ Boot
