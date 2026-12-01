@@ -2,6 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const APP_VERSION = '2026.12.01-2';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -689,7 +690,7 @@ async function viewSettings() {
   const num = (name, label, value, hint) => `<label class="switch"><span class="txt"><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span><input type="number" name="${name}" value="${value}" min="1" max="600" style="width:90px;min-width:0"></label>`;
 
   const permState = push.permission;
-  view.innerHTML = `<h1>Ajustes</h1>
+  view.innerHTML = `<h1>Ajustes</h1><p class="muted" style="margin-top:-2px">Versão ${APP_VERSION}</p>
     <h2>Notificações neste aparelho</h2>
     <div class="card stack">
       ${permState === 'granted' && !devices.length
@@ -1093,6 +1094,22 @@ async function viewRest(params, rest) {
   };
 }
 
+// ------------------------------------------------------------------ Atualização automática
+// Ao abrir (ou voltar para) o app, procura versão nova; se houver, recarrega uma vez sozinho.
+function setupAutoUpdate() {
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return; // primeira instalação: não precisa recarregar
+    reloaded = true;
+    location.reload();
+  });
+  const check = () => navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+  check();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+}
+
 // ------------------------------------------------------------------ Boot
 window.addEventListener('hashchange', render);
 navigator.serviceWorker?.addEventListener('message', (e) => {
@@ -1107,6 +1124,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   const shared = [sp.get('titulo'), sp.get('compartilhado')].filter(Boolean).join(' ');
   if (shared) { history.replaceState(null, '', `./#/capturar?texto=${encodeURIComponent(shared)}`); }
   if ('serviceWorker' in navigator) push.registration().catch(() => {});
+  setupAutoUpdate();
   updatePill();
   await ensureAccount().catch(() => {});
   push.sync().catch(() => {});
