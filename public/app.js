@@ -2,7 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const APP_VERSION = '2026.12.01-7';
+const APP_VERSION = '2026.12.01-8';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -478,10 +478,8 @@ async function viewTaskForm(params) {
     html += `<details class="dayinfo"${clash.length ? ' open' : ''}><summary>${items.length ? `Nesse dia você já tem ${items.length} ${items.length === 1 ? 'coisa' : 'coisas'}` : 'Nesse dia você não tem nada marcado'}</summary>
       ${show.length ? `<ul>${show.map((i) => `<li>${label(i)}</li>`).join('')}${items.length > show.length ? `<li class="muted">e mais ${items.length - show.length}… <a href="#/agenda?dia=${date}">ver o dia</a></li>` : ''}</ul>` : ''}
     </details>`;
-    if (day.free.length) {
-      html += `<div class="muted" style="margin:8px 0 4px">Horários livres:</div><div class="chips freechips">${day.free.slice(0, 8)
-        .map((f) => `<button type="button" data-h="${f.start}">${f.start}–${f.end}</button>`).join('')}</div>`;
-    }
+    const times = freeTimes(day.free, { dur: Math.min(dur, 120), isToday: date === todayStr() });
+    html += `<div class="muted" style="margin:10px 0 2px">Horários livres:</div>${slotGroupsHtml(times, time)}`;
     availEl.innerHTML = html;
     availEl.querySelectorAll('[data-h]').forEach((b) => b.addEventListener('click', () => { form.time.value = b.dataset.h; renderAvail(); }));
   };
@@ -520,6 +518,48 @@ async function viewTaskForm(params) {
     await api(`/api/tasks/${t.id}`, { method: 'DELETE' });
     location.hash = '#/tarefas';
   });
+}
+
+// ------------------------------------------------------------------ Escolher dia e horário (componentes)
+const hm2min = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+const min2hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/** Horários livres prontos para tocar (de 30 em 30 min), só onde cabe a duração e sem o que já passou. */
+function freeTimes(free, { step = 30, dur = 30, from = '07:00', to = '22:00', isToday = false } = {}) {
+  const now = new Date();
+  const minNow = isToday ? now.getHours() * 60 + now.getMinutes() + 10 : -1;
+  const out = [];
+  for (const f of free || []) {
+    const end = Math.min(hm2min(f.end), hm2min(to));
+    for (let t = Math.ceil(Math.max(hm2min(f.start), hm2min(from)) / step) * step; t + dur <= end; t += step) {
+      if (t > minNow) out.push(t);
+    }
+  }
+  return out;
+}
+
+/** Horários agrupados em Manhã / Tarde / Noite. */
+function slotGroupsHtml(times, selected, emptyText = 'Dia cheio — dá para marcar sem horário.') {
+  const groups = [['🌅 Manhã', 0, 720], ['☀️ Tarde', 720, 1080], ['🌙 Noite', 1080, 1440]];
+  const html = groups.map(([name, a, b]) => {
+    const ts = times.filter((t) => t >= a && t < b);
+    if (!ts.length) return '';
+    return `<div class="slotgroup"><div class="slotlabel">${name}</div><div class="slots">${ts
+      .map((t) => `<button type="button" data-h="${min2hm(t)}" aria-pressed="${min2hm(t) === selected}">${min2hm(t)}</button>`).join('')}</div></div>`;
+  }).join('');
+  return html || `<p class="muted" style="margin:4px 0">${emptyText}</p>`;
+}
+
+/** Fileira da semana: dia da semana em cima, número embaixo, quanto tem livre. */
+function dayStripHtml(days, selected, today) {
+  const WD3 = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  return days.map((d) => {
+    const dt = new Date(`${d.date}T12:00:00`);
+    const top = d.date === today ? 'Hoje' : d.date === addDaysStr(today, 1) ? 'Amanhã' : WD3[dt.getDay()];
+    const n = freeTimes(d.free, { isToday: d.date === today }).length;
+    return `<button type="button" class="daychip${d.date === today ? ' today' : ''}" data-d="${d.date}" aria-pressed="${d.date === selected}">
+      <small>${top}</small><b>${dt.getDate()}</b><i>${n ? `${Math.round(n / 2)}h livre` : 'cheio'}</i></button>`;
+  }).join('');
 }
 
 // ------------------------------------------------------------------ Agenda
@@ -1219,9 +1259,11 @@ async function viewGuest(params) {
     <p class="sub">Oi, ${esc(v.guest)}! O que ${owner} precisa fazer? Ele é avisado agora e lembrado na hora.</p>
     <div class="card stack">
       <label class="field" style="margin:0"><span>O quê</span><input type="text" id="g-title" maxlength="160" placeholder="Ir ao mercado, passar na farmácia…"></label>
-      <div><span class="muted" style="font-size:14px">Dia</span><div class="chips" id="g-days" style="margin-top:6px">${v.days.map((d) => `<button type="button" data-d="${d.date}" aria-pressed="${d.date === st.date}">${day(d.date)}</button>`).join('')}</div></div>
-      <label class="field" style="margin:0"><span>Horário (opcional)</span><input type="time" id="g-time"></label>
-      <div id="g-avail"></div>
+      <div><span class="flabel">Dia</span><div class="daychips" id="g-days">${dayStripHtml(v.days, st.date, v.today)}</div></div>
+      <div><span class="flabel">Horário</span><div id="g-avail"></div>
+        <div class="chips" style="margin-top:10px"><button type="button" id="g-none">Sem horário</button><button type="button" id="g-other">Outro horário</button></div>
+        <input type="time" id="g-time" hidden style="margin-top:8px"></div>
+      <p class="okline" id="g-chosen" style="margin:0"></p>
       <button class="btn primary block" id="g-add">Adicionar na rotina de ${owner}</button>
     </div>
     <h2>O que você adicionou</h2>
@@ -1236,10 +1278,12 @@ async function viewGuest(params) {
   const renderAvail = () => {
     const d = v.days.find((x) => x.date === st.date);
     const t = $('#g-time').value;
+    const times = freeTimes(d.free, { isToday: st.date === v.today });
+    $('#g-chosen').textContent = `📅 ${day(st.date)}${t ? ` às ${t}` : ' · sem horário'}`;
+    $('#g-none').setAttribute('aria-pressed', !t);
     const clash = t ? d.items.filter((i) => i.time && toMin(i.time) <= toMin(t) && toMin(t) < toMin(i.time) + (i.duration_min || 15)) : [];
-    const free = d.free.filter((f) => st.date !== v.today || toMin(f.end) > new Date().getHours() * 60 + new Date().getMinutes());
     $('#g-avail').innerHTML = `${clash.length ? `<div class="warn">⚠️ ${owner} já tem algo nesse horário${v.canView ? `: ${clash.map((c) => esc(c.title)).join(', ')}` : ''}.</div>` : ''}
-      ${free.length ? `<div class="muted" style="font-size:14px;margin-bottom:6px">${owner} está livre:</div><div class="chips freechips">${free.slice(0, 8).map((f) => `<button type="button" data-h="${f.start}">${f.start}–${f.end}</button>`).join('')}</div>` : `<p class="muted">Dia cheio — dá para adicionar sem horário.</p>`}
+      <div class="muted" style="font-size:14px;margin:2px 0 4px">${owner} está livre:</div>${slotGroupsHtml(times, t, 'Dia cheio — dá para adicionar sem horário.')}
       ${v.canView && d.items.length ? `<details class="dayinfo"><summary>Ver a agenda desse dia (${d.items.length})</summary><ul>${d.items.map((i) => `<li>${i.time || '—'} ${esc(i.title)}</li>`).join('')}</ul></details>` : ''}`;
     $('#g-avail').querySelectorAll('[data-h]').forEach((b) => b.addEventListener('click', () => { $('#g-time').value = b.dataset.h; renderAvail(); }));
   };
@@ -1256,9 +1300,12 @@ async function viewGuest(params) {
   view.querySelectorAll('#g-days [data-d]').forEach((b) => b.addEventListener('click', () => {
     st.date = b.dataset.d;
     view.querySelectorAll('#g-days [data-d]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.d === st.date));
+    $('#g-time').value = ''; // horário do outro dia pode não estar livre neste
     renderAvail();
   }));
   $('#g-time').addEventListener('input', renderAvail);
+  $('#g-none').addEventListener('click', () => { $('#g-time').value = ''; $('#g-time').hidden = true; renderAvail(); });
+  $('#g-other').addEventListener('click', () => { const i = $('#g-time'); i.hidden = false; i.focus(); i.showPicker?.(); });
   $('#g-add').addEventListener('click', async () => {
     const title = $('#g-title').value.trim();
     if (!title) return toast('Escreva o que é.');
