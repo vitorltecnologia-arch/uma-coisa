@@ -2,7 +2,7 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const APP_VERSION = '2026.12.01-6';
+const APP_VERSION = '2026.12.01-7';
 // Endereço da API: vazio = mesmo servidor (computador); na nuvem vem de config.js.
 const API = self.UMA_API || '';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1172,6 +1172,30 @@ async function viewRest(params, rest) {
 }
 
 // ------------------------------------------------------------------ 💌 Convidado: adicionar na rotina de alguém
+/** No celular de quem recebeu o convite, o app instalado vira "Rotina de <nome>" e abre direto na tela de adicionar. */
+function becomeGuestApp(tok, ownerName) {
+  try { localStorage.setItem('guestInvite', tok); } catch { /* sem armazenamento */ }
+  const here = new URL(`./#/convite?c=${encodeURIComponent(tok)}`, location.href).href;
+  const abs = (p) => new URL(p, location.href).href;
+  const manifest = {
+    name: `Rotina de ${ownerName}`, short_name: `Rotina ${ownerName}`.slice(0, 20), lang: 'pt-BR',
+    start_url: here, scope: abs('./'), id: here, display: 'standalone',
+    background_color: '#f6f3ee', theme_color: '#f6f3ee',
+    icons: [
+      { src: abs('icons/icon-192.png'), sizes: '192x192', type: 'image/png' },
+      { src: abs('icons/icon-512.png'), sizes: '512x512', type: 'image/png' },
+    ],
+  };
+  const link = document.querySelector('link[rel=manifest]');
+  if (link && !link.dataset.guest) {
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
+    link.dataset.guest = '1';
+  }
+  const t = document.querySelector('meta[name=apple-mobile-web-app-title]');
+  if (t) t.content = manifest.short_name;
+  document.title = manifest.name;
+}
+
 async function viewGuest(params) {
   document.body.classList.add('guest');
   const tok = params.get('c') || '';
@@ -1182,6 +1206,8 @@ async function viewGuest(params) {
     return;
   }
   const owner = esc(v.owner);
+  becomeGuestApp(tok, v.owner);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const day = (ymd) => {
     if (ymd === v.today) return 'Hoje';
     if (ymd === addDaysStr(v.today, 1)) return 'Amanhã';
@@ -1200,6 +1226,10 @@ async function viewGuest(params) {
     </div>
     <h2>O que você adicionou</h2>
     <div class="card" id="g-mine"></div>
+    ${standalone ? '' : `<details class="card" style="margin-top:16px"><summary><b>📲 Colocar como app no seu celular</b></summary>
+      <p style="margin:10px 0 4px"><b>iPhone (Safari):</b> toque em Compartilhar <span aria-hidden="true">□↑</span> → <b>Adicionar à Tela de Início</b> → Adicionar.</p>
+      <p style="margin:4px 0"><b>Android (Chrome):</b> menu ⋮ → <b>Adicionar à tela inicial</b> (ou Instalar app).</p>
+      <p class="muted" style="margin:4px 0 0">O ícone “Rotina ${owner}” abre direto aqui.</p></details>`}
     <p class="muted" style="margin-top:18px;text-align:center">Você não entra na conta de ${owner}: só vê ${v.canView ? 'a agenda dele' : 'os horários livres'} e o que você mesma(o) adicionou.</p>`;
 
   const toMin = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
@@ -1309,6 +1339,12 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   const sp = new URLSearchParams(location.search);
   const shared = [sp.get('titulo'), sp.get('compartilhado')].filter(Boolean).join(' ');
   if (shared) { history.replaceState(null, '', `./#/capturar?texto=${encodeURIComponent(shared)}`); }
+  let guestInvite = null;
+  try { guestInvite = localStorage.getItem('guestInvite'); } catch { /* sem armazenamento */ }
+  if (!token && guestInvite && !location.hash.startsWith('#/convite')) {
+    // Este celular é de quem recebeu um convite: abre a tela de adicionar, não cria conta.
+    history.replaceState(null, '', `./#/convite?c=${encodeURIComponent(guestInvite)}`);
+  }
   const guest = location.hash.startsWith('#/convite');
   if ('serviceWorker' in navigator) push.registration().catch(() => {});
   setupAutoUpdate();
