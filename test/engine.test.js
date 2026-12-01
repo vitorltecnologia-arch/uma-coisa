@@ -139,7 +139,8 @@ test('rotina seg/qua/sex às 07:00 e desaceleração às 22:30', async () => {
   await h.advance(60 * 16 + 30); // até 23:31
   const wd = h.take().find((n) => n.tag === 'desacelerar');
   assert.equal(wd.title, '🌙 Está chegando seu horário de desacelerar.');
-  assert.equal(wd.actions[0].title, 'REGISTRAR');
+  assert.deepEqual(wd.actions.map((a) => a.title), ['ENCERRAR DIA', '15 MINUTOS DEPOIS', 'NÃO AGORA']);
+  assert.equal(wd.body, 'Quer encerrar o dia e deixar amanhã organizado?');
   await h.advance(60 * 7 + 40); // terça 07:11 — rotina não toca na terça
   assert.equal(h.take().filter((n) => n.title.includes('caminhada')).length, 0);
 });

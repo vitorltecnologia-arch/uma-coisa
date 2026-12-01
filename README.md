@@ -25,6 +25,26 @@ Para publicar uma nova versão: `git subtree split --prefix public -b gh-pages &
 republicar a função `api` apontando para o novo commit (API). O plano grátis do Supabase pode pausar projetos sem uso
 por 7 dias; se isso acontecer, é só reativar no painel.
 
+## 🌙 Encerrar o dia (fechamento cognitivo)
+
+Durante o dia o app ajuda a **agir**; à noite, ajuda a **parar de agir**:
+pensamento → registro → organização → plano → encerramento. Não promete "desligar o cérebro"
+nem trata nada — e nunca diagnostica.
+
+| Etapa | O que acontece |
+|---|---|
+| Convite | No horário configurado (Ajustes → "Encerrar o dia às"): **ENCERRAR DIA · 15 MINUTOS DEPOIS · NÃO AGORA**. Também pelo botão 🌙 no painel. Não toca de novo se o dia já foi encerrado. |
+| 1. Revisão | Só números: concluídas, reagendadas, compromissos de amanhã, ideias salvas. |
+| 2. Pendências | Uma por tela. Cada avulsa não concluída ganha um destino: concluir, reagendar (amanhã / dia mais leve da semana / data), cancelar, virar ideia ou dividir em etapas. Rotinas não viram pendência (voltam sozinhas). Se algo já foi adiado várias vezes, sugere dividir — sem julgamento. |
+| 3. Despejo mental | Texto livre, interpretado como **tarefa**, **preocupação** ou **ideia**. Nada é criado sem confirmar. Preocupação com prazo vira um **plano editável** em etapas até o prazo, com horários livres sugeridos. |
+| 4. Amanhã | Só o essencial: primeira coisa do dia, compromissos, prioridade e quantas rotinas. |
+| 5. Checagem | "Existe alguma coisa importante que ainda não registramos?" |
+| 6. Fechamento | "Você não precisa resolver tudo hoje." → **Encerrar meu dia** → **modo descanso** até o fim do horário de silêncio: tela mínima, sem listas nem números, só o importante notifica. |
+
+Dados: `closure_sessions` (etapas e contagens), `closure_items` (destino de cada coisa), `thoughts` (ideias,
+preocupações, anotações) e `users.rest_until`. Métricas agregadas e sem conteúdo pessoal: visão `app.closure_metrics`.
+A interpretação é feita por regras em português (`server/closure.js`), sem enviar o texto para serviços externos.
+
 ## Usar no seu computador (grátis)
 
 1. Instale o **Node.js** (versão LTS): https://nodejs.org

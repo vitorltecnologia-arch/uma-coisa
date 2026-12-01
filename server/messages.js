@@ -211,8 +211,12 @@ const build = {
   winddown() {
     return {
       title: '🌙 Está chegando seu horário de desacelerar.',
-      body: 'Antes de encerrar o dia, existe alguma coisa que você precisa tirar da cabeça?',
-      actions: [{ ...A.capture, url: './#/capturar?origem=desacelerar' }, A.allGood],
+      body: 'Quer encerrar o dia e deixar amanhã organizado?',
+      actions: [
+        { action: 'close_day', title: 'ENCERRAR DIA', open: true, url: './#/encerrar?origem=notificacao' },
+        { action: 'later15', title: '15 MINUTOS DEPOIS' },
+        { action: 'dismiss', title: 'NÃO AGORA' },
+      ],
     };
   },
 

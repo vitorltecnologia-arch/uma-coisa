@@ -7,9 +7,15 @@ import { hashSecret } from './signer.js';
 import { httpError } from './engine.js';
 import { parseCapture } from './capture.js';
 import { localDate, addDays, isValidTimeZone, zonedToUtc, localTime } from './time.js';
-import { describeRule, occurrencesBetween } from './recurrence.js';
+import { describeRule } from './recurrence.js';
+import { createAgenda, freeSlots } from './agenda.js';
+import { createClosure } from './closure.js';
+
+export { freeSlots };
 
 export function createRouter({ db, engine, channels, signer, cronSecret = null }) {
+  const { buildAgenda } = createAgenda({ db, engine });
+  const closure = createClosure({ db, engine });
   const routes = [];
   const route = (method, pattern, handler, { auth = true } = {}) => {
     const keys = [];
@@ -110,7 +116,7 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
     )).map((o) => ({ ...o, time: o.untimed ? null : localTime(new Date(o.at), user.timezone), important: !!o.important, recurrence: o.recurrence ? JSON.parse(o.recurrence) : null }));
     const next = (await engine.todayPending(user, day))[0] || null;
     const session = (await engine.activeSession(user)) || null;
-    return { date: day, today: localDate(now, user.timezone), occurrences: rows, nextId: next?.id ?? null, session };
+    return { date: day, today: localDate(now, user.timezone), occurrences: rows, nextId: next?.id ?? null, session, rest: await closure.restStatus(user) };
   });
 
   // ---------- agenda: o que está marcado (inclusive recorrentes) e horários livres ----------
@@ -134,54 +140,38 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
       .map((t) => ({ id: t.id, title: t.title, kind: t.kind, emoji: t.emoji, date: t.date, time: t.time, duration_min: t.duration_min, important: t.important }));
   });
 
-  async function buildAgenda(user, from, days) {
-    const tz = user.timezone;
-    const start = zonedToUtc(from, '00:00', tz);
-    const end = zonedToUtc(addDays(from, days), '00:00', tz);
-    const tasks = await db.activeTasks(user.id);
-    // ocorrências já materializadas (status, remarcações) no intervalo
-    const occRows = await db.all(
-      `SELECT * FROM occurrences WHERE user_id = ? AND ((local_date >= ? AND local_date < ?) OR (at >= ? AND at < ?))`,
-      user.id, from, addDays(from, days), start.toISOString(), end.toISOString(),
-    );
-    const byKey = new Map(occRows.map((o) => [`${o.task_id}|${o.occ_key}`, o]));
-    const items = [];
-    const seen = new Set();
-    const push = (t, o, computed) => {
-      const at = new Date(o?.at ?? computed.at);
-      const untimed = o ? !!o.untimed : computed.untimed;
-      const date = o ? o.local_date : computed.localDate;
-      if (date < from || date >= addDays(from, days)) return;
-      items.push({
-        taskId: t.id, occurrenceId: o?.id ?? null, date, time: untimed ? null : localTime(at, tz),
-        title: t.title, emoji: t.emoji, kind: t.kind, important: t.important,
-        duration_min: t.duration_min || (t.kind === 'appointment' ? 60 : null),
-        recurring: !!t.recurrence, status: o?.status ?? 'pending', rescheduled: !!o?.rescheduled,
-      });
-    };
-    for (const t of tasks) {
-      for (const c of occurrencesBetween(t, start, end, tz)) {
-        const o = byKey.get(`${t.id}|${c.key}`);
-        if (o) seen.add(o.id);
-        if (o?.status === 'skipped') continue;
-        push(t, o, c);
+  // ---------- 🌙 fechamento cognitivo ("Encerrar o dia") ----------
+  route('POST', '/api/closure/start', ({ user, body }) => closure.start(user, { source: body?.source === 'notificacao' ? 'notificacao' : 'dashboard' }));
+  const sess = (user, id) => closure.getSession(user, id);
+  route('POST', '/api/closure/:id/step', async ({ user, params, body }) => {
+    await closure.markStep(await sess(user, params.id), body?.step);
+    return { ok: true };
+  });
+  route('GET', '/api/closure/:id/pending', async ({ user, params }) => closure.pending(user, await sess(user, params.id)));
+  route('POST', '/api/closure/:id/pending/:occ', async ({ user, params, body }) =>
+    closure.resolvePending(user, await sess(user, params.id), Number(params.occ), body || {}));
+  route('POST', '/api/closure/:id/interpret', async ({ user, params, body }) => {
+    await sess(user, params.id);
+    const { items } = closure.interpret(user, body?.text);
+    for (const it of items) {
+      if (it.type === 'worry') it.plan = await closure.withSuggestedTimes(user, it.plan);
+      // Sem hora de relógio dita ("10h", "14:30"), sugere o primeiro horário livre — nunca em cima de outra coisa.
+      if ((it.type === 'task' || it.type === 'note') && !/\d{1,2}\s*(h|:|horas?)/i.test(it.original)) {
+        it.time = await closure.freeTimeFrom(user, it.date, it.time, 30);
+        it.summary = `${it.when} às ${it.time}`;
       }
     }
-    // remarcadas para dentro do intervalo (a data original pode estar fora)
-    const taskById = new Map(tasks.map((t) => [t.id, t]));
-    for (const o of occRows) {
-      if (seen.has(o.id) || o.status === 'skipped' || !taskById.has(o.task_id)) continue;
-      if (o.rescheduled) push(taskById.get(o.task_id), o, null);
-    }
-    items.sort((a, b) => (a.date + (a.time ?? '00:00')).localeCompare(b.date + (b.time ?? '00:00')) || a.title.localeCompare(b.title));
-    const out = [];
-    for (let i = 0; i < days; i++) {
-      const date = addDays(from, i);
-      const dayItems = items.filter((x) => x.date === date);
-      out.push({ date, items: dayItems, free: freeSlots(dayItems) });
-    }
-    return { from, days, today: localDate(engine.now(), tz), agenda: out };
-  }
+    return { items };
+  });
+  route('POST', '/api/closure/:id/task', async ({ user, params, body }) => closure.confirmTask(user, await sess(user, params.id), body || {}));
+  route('POST', '/api/closure/:id/plan', async ({ user, params, body }) => closure.confirmPlan(user, await sess(user, params.id), body || {}));
+  route('POST', '/api/closure/:id/thought', async ({ user, params, body }) => closure.saveThought(user, await sess(user, params.id), body || {}));
+  route('GET', '/api/closure/:id/tomorrow', async ({ user, params }) => closure.tomorrowEssentials(user, await sess(user, params.id)));
+  route('POST', '/api/closure/:id/finish', async ({ user, params }) => closure.finish(user, await sess(user, params.id)));
+  route('GET', '/api/rest', ({ user }) => closure.restStatus(user));
+  route('POST', '/api/rest/end', ({ user }) => closure.endRest(user));
+  route('GET', '/api/ideas', ({ user }) => closure.ideas(user));
+  route('PATCH', '/api/ideas/:id', ({ user, params, body }) => closure.updateThought(user, params.id, body || {}));
 
   route('POST', '/api/occurrences/:id/action', ({ user, params, body }) =>
     engine.handleAction(user, { action: body?.action, occurrenceId: Number(params.id), notify: false }));
@@ -280,24 +270,6 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
       return { status: e.status || 500, body: { error: e.status ? e.message : 'Erro interno.' } };
     }
   };
-}
-
-/** Janelas livres (>= 30 min) entre 06:00 e 23:00, juntando o que se sobrepõe. */
-export function freeSlots(items, { start = '06:00', end = '23:00', min = 30 } = {}) {
-  const toMin = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
-  const fmt = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-  const busy = items.filter((x) => x.time && x.status !== 'done')
-    .map((x) => [toMin(x.time), toMin(x.time) + Math.max(x.duration_min || 15, 5)])
-    .sort((a, b) => a[0] - b[0]);
-  const out = [];
-  let cur = toMin(start);
-  const stop = toMin(end);
-  for (const [a, b] of busy) {
-    if (a - cur >= min && a <= stop) out.push({ start: fmt(cur), end: fmt(Math.min(a, stop)) });
-    cur = Math.max(cur, b);
-  }
-  if (stop - cur >= min) out.push({ start: fmt(cur), end: fmt(stop) });
-  return out;
 }
 
 function validateSettings(s) {

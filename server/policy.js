@@ -81,8 +81,13 @@ export function decide(ctx) {
   const { now, tz, settings } = ctx;
   const intensity = INTENSITY[settings.intensity] || INTENSITY.normal;
   const out = { send: [], defer: [], drop: [] };
-  const quiet = quietActive(settings, now, tz);
-  const quietEnd = quiet ? nextLocalTime(now, settings.quiet.end, tz) : null;
+  const quietByClock = quietActive(settings, now, tz);
+  const rest = !!(ctx.restUntil && ctx.restUntil > now);
+  const quiet = quietByClock || rest;
+  const quietEnd = !quiet ? null : new Date(Math.max(
+    quietByClock ? nextLocalTime(now, settings.quiet.end, tz).getTime() : 0,
+    rest ? ctx.restUntil.getTime() : 0,
+  ));
   let assistiveBudget = intensity.maxAssistivePerDay - (ctx.assistiveSentToday || 0);
   const backoff = (ctx.ignoredStreak || 0) >= IGNORE_BACKOFF_THRESHOLD;
   const minutesSince = (d) => (d ? (now - d) / 60000 : Infinity);
@@ -102,7 +107,7 @@ export function decide(ctx) {
       const allowed = cls === 'critical' && settings.quiet.allowImportant;
       if (!allowed) {
         if (job.type === 'start') out.defer.push({ job, until: quietEnd });
-        else out.drop.push({ job, reason: 'silencioso' });
+        else out.drop.push({ job, reason: rest && !quietByClock ? 'descanso' : 'silencioso' });
         continue;
       }
     }

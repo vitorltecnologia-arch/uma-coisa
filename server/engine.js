@@ -19,7 +19,7 @@ const KINDS = ['task', 'focus', 'appointment', 'routine'];
 const ASSISTIVE_TYPES = ['nudge', 'reschedule_offer', 'digest', 'hyperfocus', 'next_step'];
 // Quando o sistema limita os botões (Chrome: 2), ficam os de menor rank — na ordem original.
 // Ex.: lembrete → "ADIAR 15 MIN · CONCLUÍDO" (resolver sem abrir o app vale mais que "fazer agora").
-const ACTION_RANK = { done: 0, start: 0, find_slot: 0, pause: 0, resume: 0, capture: 0, ack: 0, snooze: 1, continue: 1, more10: 1, tomorrow: 1, end: 1, dismiss: 1, now: 2, open: 2, reorganize: 3 };
+const ACTION_RANK = { done: 0, start: 0, find_slot: 0, pause: 0, resume: 0, capture: 0, ack: 0, close_day: 0, snooze: 1, continue: 1, more10: 1, tomorrow: 1, end: 1, later15: 1, dismiss: 2, now: 2, open: 2, reorganize: 3 };
 const ACTIONABLE_NOTIF = ['start', 'group', 'nudge', 'reschedule_offer', 'digest', 'next_step'];
 
 export class Engine {
@@ -258,6 +258,11 @@ export class Engine {
       if (job.type === 'hyperfocus' && item.session.paused_at) return { ...item, invalid: 'em-pausa' };
       if (job.type === 'break_end' && !item.session.paused_at) return { ...item, invalid: 'pausa-já-encerrada' };
     }
+    if (job.type === 'winddown') {
+      const day = localDate(new Date(now.getTime() - 4 * 3600000), user.timezone);
+      const closed = await this.db.get(`SELECT 1 FROM closure_sessions WHERE user_id = ? AND local_date = ? AND finished_at IS NOT NULL`, user.id, day);
+      if (closed) return { ...item, invalid: 'dia-encerrado' };
+    }
     if (job.type === 'digest') {
       const day = localDate(now, user.timezone);
       const list = await this.todayPending(user, day);
@@ -299,6 +304,8 @@ export class Engine {
       lastSentAt: last ? new Date(last.sent_at) : null,
       lastActionableSent: lastAct ? { at: new Date(lastAct.sent_at), pending: !lastAct.interaction && (lastAct.status ?? 'pending') === 'pending' } : null,
       assistiveSentToday,
+      // Modo descanso (depois de "Encerrar meu dia"): funciona como silêncio até a hora combinada.
+      restUntil: user.rest_until && new Date(user.rest_until) > now ? new Date(user.rest_until) : null,
       activeSession: session && !session.paused_at
         ? { plannedEnd: session.planned_min ? new Date(new Date(session.started_at).getTime() + session.planned_min * MIN) : null }
         : null,
@@ -463,8 +470,16 @@ export class Engine {
     const result = { action, ok: true };
 
     switch (action) {
-      case 'open': case 'ack': case 'dismiss': case 'closed': case 'reorganize': case 'capture':
+      case 'open': case 'ack': case 'dismiss': case 'closed': case 'reorganize': case 'capture': case 'close_day':
         break;
+
+      case 'later15': {
+        // "15 MINUTOS DEPOIS" no convite para encerrar o dia
+        const at = new Date(now.getTime() + 15 * MIN);
+        await this.db.enqueue({ userId: user.id, type: 'winddown', fireAt: at });
+        result.until = at.toISOString();
+        break;
+      }
 
       case 'now': case 'start': {
         if (!occ) throw httpError(400, 'Nada para começar.');

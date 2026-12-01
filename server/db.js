@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS users (
   timezone TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
   settings TEXT NOT NULL DEFAULT '{}',
   ignored_streak INTEGER NOT NULL DEFAULT 0,
+  rest_until TEXT,          -- modo descanso ativo até (UTC) depois de encerrar o dia
   created_at TEXT NOT NULL
 );
 
@@ -144,6 +145,44 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS notif_user_sent ON notifications(user_id, sent_at);
 
+-- Fechamento cognitivo ("Encerrar o dia"): uma sessão por dia (pode ser retomada).
+-- steps/stats guardam só contagens e etapas visitadas — nunca o conteúdo dos pensamentos.
+CREATE TABLE IF NOT EXISTS closure_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  local_date TEXT NOT NULL,
+  source TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  steps TEXT NOT NULL DEFAULT '[]',
+  stats TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS closure_user_date ON closure_sessions(user_id, local_date);
+
+-- O destino de cada coisa decidida no fechamento (concluir, reagendar, cancelar, virar ideia, dividir, plano…).
+CREATE TABLE IF NOT EXISTS closure_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES closure_sessions(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,       -- pending | thought | plan
+  action TEXT NOT NULL,     -- done | reschedule | cancel | idea | split | task | plan | note
+  task_id INTEGER,
+  created_at TEXT NOT NULL
+);
+
+-- Pensamentos registrados (despejo mental): ideias, preocupações, anotações.
+CREATE TABLE IF NOT EXISTS thoughts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id INTEGER,
+  text TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'note', -- idea | worry | note
+  status TEXT NOT NULL DEFAULT 'open', -- open | planned | done | archived
+  task_id INTEGER,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS thoughts_user ON thoughts(user_id, status);
+
 CREATE TABLE IF NOT EXISTS focus_sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -166,6 +205,8 @@ export async function openSqlite(file) {
   }
   const db = new DatabaseSync(file);
   db.exec(SQLITE_SCHEMA);
+  // bancos criados antes do modo descanso
+  try { db.exec('ALTER TABLE users ADD COLUMN rest_until TEXT'); } catch { /* já existe */ }
   const stmts = new Map();
   const st = (sql) => {
     let s = stmts.get(sql);

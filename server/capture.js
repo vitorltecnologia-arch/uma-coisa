@@ -68,6 +68,7 @@ export function parseCapture(text, { now, tz, defaultTime = '09:00', defaultDay 
   if (time && Number(time.slice(0, 2)) > 23) time = null;
 
   take(/(?:(?<=[\p{L}\d])(?![\p{L}\d])|(?<![\p{L}\d])(?=[\p{L}\d]))(?:de|pela|na|à|a)\s+(manh[aã]|tarde|noite)(?:(?<=[\p{L}\d])(?![\p{L}\d])|(?<![\p{L}\d])(?=[\p{L}\d]))/iu, (m) => { period = strip(m[1].toLowerCase()); });
+  if (!period) take(/(?<![\p{L}\d])(?:bem\s+|logo\s+)?cedo(?![\p{L}\d])/iu, () => { period = 'manha'; });
   if (time && period && ['tarde', 'noite'].includes(period)) {
     const h = Number(time.slice(0, 2));
     if (h < 12) time = `${String(h + 12).padStart(2, '0')}${time.slice(2)}`;
@@ -82,6 +83,7 @@ export function parseCapture(text, { now, tz, defaultTime = '09:00', defaultDay 
   title = title.charAt(0).toLocaleUpperCase('pt-BR') + title.slice(1);
 
   const explicitTime = !!time;
+  const explicitDate = !!date;
   if (!date) {
     // Sem dia: se ainda dá tempo hoje, hoje; à noite (ou na desaceleração), amanhã.
     const late = localMinutes(now, tz) >= hmToMinutes('18:00');
@@ -96,7 +98,7 @@ export function parseCapture(text, { now, tz, defaultTime = '09:00', defaultDay 
 
   return {
     title: title.slice(0, 200),
-    date, time, explicitTime,
+    date, time, explicitTime, explicitDate,
     summary: `${relativeDay(date, today)} às ${prettyTime(time)}`,
   };
 }

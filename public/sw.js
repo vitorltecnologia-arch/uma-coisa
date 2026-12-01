@@ -3,7 +3,7 @@
  * abrir o aplicativo. */
 importScripts('config.js'); // define self.UMA_API (endereço da API)
 const API = self.UMA_API || '';
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/badge-96.png'];
 // Caminhos relativos ao lugar onde o app está publicado (ex.: /uma-coisa/ no GitHub Pages).
 const rel = (p) => new URL(p, self.registration.scope).href;
@@ -133,6 +133,8 @@ async function confirm(action, res) {
   } else if ((action === 'now' || action === 'start') && res?.session) {
     title = '🧠 Foco ligado.';
     body = res.session.planned_min ? `Chamo você em ${res.session.planned_min} minutos.` : 'Bom trabalho.';
+  } else if (action === 'later15') {
+    title = '🌙 Combinado.'; body = 'Volto em 15 minutos.';
   } else if (action === 'pause') {
     title = '☕ Pausa.'; body = 'Respira. Chamo você quando a pausa acabar.';
   }
