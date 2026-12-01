@@ -18,6 +18,7 @@ function formatter(tz) {
 }
 
 export function isValidTimeZone(tz) {
+  if (typeof tz !== 'string' || !tz) return false;
   try { formatter(tz); return true; } catch { return false; }
 }
 

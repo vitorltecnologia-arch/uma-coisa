@@ -26,8 +26,15 @@ export function createRouter({ db, engine, channels, signer, cronSecret = null }
   const authUser = async (headers) => {
     const m = String(headers.authorization || '').match(/^Bearer ([\w-]+)\.([\w-]+)$/);
     if (!m) throw httpError(401, 'Não autenticado.');
-    const user = await db.getUser(m[1]);
-    const ok = user && crypto.timingSafeEqual(Buffer.from(user.secret_hash), Buffer.from(hashSecret(m[2])));
+    const same = (a, b) => a && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+    const h = hashSecret(m[2]);
+    let user = await db.getUser(m[1]);
+    let ok = user && same(user.secret_hash, h);
+    if (!user) {
+      // Conta unida a outra: a chave antiga continua valendo e leva para a conta principal.
+      const alias = await db.get('SELECT * FROM user_aliases WHERE alias_id = ?', m[1]);
+      if (alias && same(alias.secret_hash, h)) { user = await db.getUser(alias.user_id); ok = !!user; }
+    }
     if (!ok) throw httpError(401, 'Não autenticado.');
     const tz = headers['x-timezone'];
     if (tz && tz !== user.timezone && isValidTimeZone(tz)) {

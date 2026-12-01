@@ -64,3 +64,22 @@ test('horários livres juntam compromissos sobrepostos', () => {
   ], { start: '12:00', end: '16:00' });
   assert.deepEqual(free, [{ start: '12:00', end: '13:00' }, { start: '13:50', end: '14:30' }, { start: '14:45', end: '16:00' }]);
 });
+
+test('conta unida: a chave antiga leva para a conta principal', async () => {
+  const { openSqlite: open } = await import('../server/db.js');
+  const db = await open(':memory:');
+  const engine = new Engine({ db, channels: { get: () => null, publicInfo: () => ({ webpush: {} }) }, signer: createSigner('s'), log: { info() {}, warn() {}, error() {} } });
+  const handle = createRouter({ db, engine, channels: { publicInfo: () => ({ webpush: {} }) }, signer: createSigner('s') });
+  const req = (method, pathname, token, body) => handle({ method, pathname, query: new URLSearchParams(), headers: { authorization: `Bearer ${token}` }, body });
+  const main = (await req('POST', '/api/register', null, {})).body.token;
+  const other = (await req('POST', '/api/register', null, {})).body.token;
+  await req('POST', '/api/tasks', main, { title: 'Tarefa principal', date: '2026-12-01' });
+  const [oid] = other.split('.');
+  const u = await db.get('SELECT secret_hash FROM users WHERE id = ?', oid);
+  await db.run('INSERT INTO user_aliases (alias_id, user_id, secret_hash, created_at) VALUES (?, ?, ?, ?)', oid, main.split('.')[0], u.secret_hash, 'x');
+  await db.run('DELETE FROM users WHERE id = ?', oid);
+  const r = await req('GET', '/api/tasks', other);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.map((t) => t.title), ['Tarefa principal']);
+  assert.equal((await req('GET', '/api/tasks', `${oid}.errado`)).status, 401, 'chave errada continua barrada');
+});
